@@ -17,6 +17,9 @@ devlog/
 # PPT 转图缓存
 media/ppt/.slides/
 
+# B 站表情图（几百张，可以随时用 tools/fetch_emotes.js 重新抓一遍；发布压缩包里带）
+media/emote/
+
 # 系统和编辑器杂项
 Thumbs.db
 Desktop.ini

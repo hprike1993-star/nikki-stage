@@ -26,6 +26,7 @@ const KEEP = [
   path.join('media', 'music'),
   path.join('media', 'mv'),
   path.join('media', 'ppt'),
+  path.join('media', 'emote'),
   'start.bat', 'open_screen.bat',
   'README.md', 'CHANGELOG.md', 'version.json',
 ];
