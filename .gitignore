@@ -11,8 +11,8 @@ runtime/
 versions/
 *.zip
 
-# 开发时抓的真实直播间实测数据，带真实房间号和弹幕内容
-devlog/*.json
+# 本地开发记录和版本过程稿，不对外发布
+devlog/
 
 # PPT 转图缓存
 media/ppt/.slides/
