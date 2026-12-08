@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>暖暖生贺 · 控制台</title>
+<link rel="stylesheet" href="/assets/control.css" />
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="dot" id="liveDot"></span>
+    <span class="brand-name">暖暖生贺 · 大屏总控</span>
+    <span class="ver" id="ver">v__V__</span>
+    <span class="chip" id="author" title="NikkiStage 的作者"></span>
+    <span class="chip hide" id="verWarn" title="这个页面加载的是旧脚本，按 Ctrl+F5 强刷一次">页面是旧版，按 Ctrl+F5</span>
+  </div>
+  <div class="top-right">
+    <span class="chip" id="statParts">参与 0</span>
+    <span class="chip" id="statMsgs">弹幕 0</span>
+    <span class="chip" id="statVotes">票 0</span>
+    <span class="chip" id="statPerf" title="大屏帧率，只有带 perf 参数打开的大屏才回报">大屏 --</span>
+    <a class="link" href="/screen" target="_blank">打开大屏</a>
+    <a class="link" href="/wall" target="_blank">手机端</a>
+  </div>
+</header>
+
+<!-- 常驻节目条：不管在哪一页，都能直接推进环节 -->
+<div class="pg-bar">
+  <button class="ghost" id="pgPrev" title="退回上一项">◀ 上一项</button>
+  <div class="pg-bar-mid">
+    <div class="pg-bar-title" id="pgTitle">还没开始</div>
+    <div class="pg-bar-note" id="pgNote">按「下一项」往下走，全程人工切换</div>
+  </div>
+  <span class="chip" id="pgIdx">0 / 0</span>
+  <button class="primary" id="pgNext" title="进入下一项">下一项 ▶</button>
+</div>
+
+<nav class="side" id="sideNav">
+  <a class="nav-i on" data-page="overview"><span>总览</span></a>
+  <a class="nav-i" data-page="program"><span>节目单</span></a>
+  <a class="nav-i" data-page="danmaku"><span>弹幕</span></a>
+  <a class="nav-i" data-page="draw"><span>抽奖</span></a>
+  <a class="nav-i" data-page="vote"><span>投票</span></a>
+  <a class="nav-i" data-page="quiz"><span>竞猜</span></a>
+  <a class="nav-i" data-page="image"><span>图片</span></a>
+  <a class="nav-i" data-page="mv"><span>影像</span></a>
+  <a class="nav-i" data-page="music"><span>音乐</span></a>
+  <a class="nav-i" data-page="ppt"><span>PPT</span></a>
+  <a class="nav-i" data-page="roster"><span>名单</span></a>
+  <a class="nav-i" data-page="skin"><span>外观</span></a>
+  <a class="nav-i" data-page="help"><span>说明</span></a>
+  <div class="nav-foot">
+    <button class="ghost small" id="btnBlack">黑场</button>
+    <button class="ghost small" id="btnRefresh">重扫媒体</button>
+  </div>
+</nav>
+
+<main>
+  <!-- ============ 总览 ============ -->
+  <section class="page on" data-page="overview">
+    <div class="card">
+      <div class="card-h">场景 <span class="hint">点一下直接切，不用二次确认</span></div>
+      <div class="scene-grid" id="sceneGrid">
+        <button data-scene="standby"><b>待机</b><em>开场前挂着</em></button>
+        <button data-scene="danmaku"><b>弹幕墙</b><em>弹幕铺满</em></button>
+        <button data-scene="image"><b>图片</b><em>投稿轮播</em></button>
+        <button data-scene="mv"><b>影像</b><em>MV 播放</em></button>
+        <button data-scene="music"><b>音乐</b><em>唱片展示</em></button>
+        <button data-scene="ppt"><b>PPT</b><em>幻灯片</em></button>
+        <button data-scene="draw"><b>抽奖</b><em>滚动开奖</em></button>
+        <button data-scene="vote"><b>投票</b><em>实时计票</em></button>
+        <button data-scene="quiz"><b>竞猜</b><em>弹幕抢答</em></button>
+        <button data-scene="board"><b>中奖名单</b><em>汇总展示</em></button>
+        <button data-scene="live"><b>线上分会场</b><em>直播流画面</em></button>
+      </div>
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat"><b id="ovParts">0</b><span>参与人数</span></div>
+      <div class="stat"><b id="ovMsgs">0</b><span>弹幕总数</span></div>
+      <div class="stat"><b id="ovBlocked">0</b><span>拦下</span></div>
+      <div class="stat"><b id="ovWinners">0</b><span>已中奖</span></div>
+      <div class="stat"><b id="ovVotes">0</b><span>投票数</span></div>
+      <div class="stat"><b id="ovRate">0</b><span>条/秒</span></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">音乐 <span class="hint" id="ovMuMeta">还没选曲子</span></div>
+      <div class="row gap">
+        <button id="ovMuPlay">播放</button>
+        <button id="ovMuPause">暂停</button>
+        <button class="ghost" id="ovMuPrev">上一首</button>
+        <button class="ghost" id="ovMuNext">下一首</button>
+        <span class="grow"></span>
+        <span class="lbl">音量</span>
+        <input type="range" id="ovMuVol" min="0" max="100" value="80" />
+        <span class="mono" id="ovMuVolNum">80%</span>
+      </div>
+      <div class="list" id="ovMuList"></div>
+      <div class="hint">和「音乐」那一页是同一个播放器，这儿放一份是为了控场时不用切页</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">现场检查 <span class="hint" id="ovCheckHead">开场前照着过一遍</span></div>
+      <div class="checks" id="ovChecks"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">备份 <span class="hint">怕弄坏、要换机器的时候用</span></div>
+      <div class="row gap">
+        <button class="ghost" id="btnBackup">打包下载</button>
+        <span class="hint" id="backupMeta">节目单、名单、白名单、边框皮肤、中奖记录打成一个 zip；不含图片视频和 B 站登录</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 节目单 ============ -->
+  <section class="page" data-page="program">
+    <div class="card program">
+      <div class="card-h">节目单 <span class="hint" id="pgMeta"></span></div>
+      <div class="row gap">
+        <button class="ghost" id="pgReload">重载</button>
+        <button class="ghost" id="pgRehearse">彩排一遍</button>
+        <span class="hint">上一项／下一项在页面顶上，哪一页都能点</span>
+      </div>
+      <div class="rehearse hide" id="pgRehearseBox"></div>
+      <div class="list pg-list" id="pgList"></div>
+      <div class="pg-pick hide" id="pgPick"></div>
+      <div class="row gap">
+        <button class="primary" id="pgAdd">加一项</button>
+        <span class="hint">先选模块，选完插在当前这一项后面</span>
+      </div>
+      <div class="hint">一项只有两样：写个名字、选个模块。图片放几张、抽几个人、出什么题，都去那个模块自己的页面调。</div>
+    </div>
+  </section>
+
+  <!-- ============ 弹幕 ============ -->
+  <section class="page" data-page="danmaku">
+    <div class="card">
+      <div class="card-h">上墙控制 <span class="hint" id="dmMeta"></span></div>
+      <div class="row gap">
+        <button id="dmPause">暂停上墙</button>
+        <button class="ghost" id="dmClear">清屏</button>
+        <button class="ghost" id="dmReload">重载规则</button>
+        <span class="grow"></span>
+        <span class="lbl">速度</span>
+        <input type="range" id="dmSpeed" min="4" max="20" value="9" />
+        <span class="mono" id="dmSpeedNum">9</span>
+      </div>
+      <div class="row">
+        <input type="text" id="dmInput" placeholder="本机手动发一条（彩排用）" maxlength="40" />
+        <button id="dmSend">发送</button>
+      </div>
+      <div class="row gap">
+        <span class="lbl">高亮词</span>
+        <input type="text" id="dmHlWords" placeholder="逗号或空格隔开，比如：生日快乐 暖暖" maxlength="160" />
+        <button class="ghost" id="dmHlSave">存词</button>
+        <label class="switch"><input type="checkbox" id="dmHlOn" /> 开着</label>
+        <span class="hint" id="dmHlMeta">还没设词</span>
+      </div>
+      <div class="row gap">
+        <button class="ghost" id="dmPinClear">清掉精选</button>
+        <span class="hint" id="dmPinMeta">精选 0 条</span>
+      </div>
+    </div>
+
+    <!-- 直播流模块 -->
+    <div class="card">
+      <div class="card-h">直播流 · 投到会场大屏 <span class="hint" id="lvSrcMeta"></span></div>
+      <div class="row gap">
+        <span class="lbl">流源</span>
+        <select class="q-sel" id="lvSource" style="flex:0 0 auto;min-width:150px">
+          <option value="bili">B 站直播间</option>
+          <option value="device">摄像头 / 采集卡</option>
+          <option value="url">其他直播流链接</option>
+        </select>
+        <span class="grow"></span>
+        <button class="primary" id="lvOn">投到大屏</button>
+        <button class="ghost" id="lvOff">收起来</button>
+      </div>
+      <div class="row gap" id="lvUrlRow" hidden>
+        <span class="lbl">拉流地址</span>
+        <input type="text" id="lvUrl" placeholder="m3u8 或 mp4 的直播流地址" maxlength="2000" />
+        <button class="primary" id="lvUrlSave">保存地址</button>
+      </div>
+      <div class="row gap" id="lvDevRow" hidden>
+        <span class="lbl">设备</span>
+        <select class="q-sel" id="lvDevice"><option value="">自动（第一个能用的）</option></select>
+        <button class="ghost" id="lvDevRefresh">刷新设备</button>
+        <span class="hint" id="lvDevHint"></span>
+      </div>
+      <div class="row gap">
+        <span class="lbl">B 站房间</span>
+        <span class="mono" id="lvRoom">未填</span>
+      </div>
+      <div class="hint">流源选什么，大屏的直播画面就播什么。B 站直播间用的就是下面弹幕页里那个房间号；摄像头和采集卡要插在大屏这台机器上，第一次投屏浏览器会问权限，在屏上点一次允许；其他链接填 m3u8 或 mp4 的直播流地址，RTMP/FLV 得先转成 m3u8 才播得了。收起来会切回待机。</div>
+    </div>
+
+    <!-- B 站直连向导 -->
+    <div class="card guide">
+      <div class="card-h">B 站弹幕 · 直连接入 <span class="hint" id="biliStep">按四步走</span></div>
+      <div class="steps" id="biliSteps">
+        <button class="stp" data-go="0"><i>1</i><em>填直播间</em><b id="stpRoom">未填</b></button>
+        <button class="stp" data-go="1"><i>2</i><em>存登录态</em><b id="stpCookie">未保存</b></button>
+        <button class="stp" data-go="2"><i>3</i><em>限发言</em><b id="stpPerm">未确认</b></button>
+        <button class="stp" data-go="3"><i>4</i><em>收报名</em><b id="stpUid">未导入</b></button>
+      </div>
+
+      <div class="gpanel" data-panel="0">
+        <p class="gd">先告诉我要接哪个直播间。打开你的直播间页面，地址最后那串数字就是房间号。</p>
+        <div class="row">
+          <input type="text" id="biliRoom" placeholder="例如 14709735" maxlength="12" />
+          <button class="primary" id="biliRoomSave">保存房间号</button>
+        </div>
+        <p class="gd dim">填好以后可以先点下面的「通不通」试一下，没登录态也能连上，只是容易被限流。</p>
+      </div>
+
+      <div class="gpanel" data-panel="1">
+        <p class="gd">登录态决定这条连接稳不稳。匿名连是游客身份，人多的时候会被优先踢掉。</p>
+        <ol class="gol">
+          <li>用开播的那个账号，在跑程序的这台电脑上，Chrome 里正常登录一次 B 站</li>
+          <li>按 F12 打开开发者工具，切到「应用 / Application」，左边找「Cookie」，点 bilibili.com</li>
+          <li>把整行 cookie 复制出来，粘到下面的框里（要能看到 SESSDATA 那一段）</li>
+        </ol>
+        <textarea id="biliCookie" rows="3" placeholder="SESSDATA=xxxx; bili_jct=xxxx; DedeUserID=xxxx; ..."></textarea>
+        <div class="row gap">
+          <button class="primary" id="biliCookieSave">保存 cookie</button>
+          <button class="ghost" id="biliCookieClear">清掉已存的</button>
+          <span class="hint" id="biliCookieMeta">只存在这台机器上</span>
+        </div>
+        <p class="gd dim">cookie 里带 DedeUserID，我会顺手把主播自己加进白名单，他自己发的不受名单限制。</p>
+      </div>
+
+      <div class="gpanel" data-panel="2">
+        <p class="gd">这一步在 B 站后台做，不在这里做。目的是让路人根本发不出弹幕，我们这边收到的就干净了。</p>
+        <ol class="gol">
+          <li>开播页找到「弹幕设置」或者「互动玩法」里的发言权限</li>
+          <li>改成「仅粉丝团可发言」，粉丝团门槛设成关注即可</li>
+          <li>报名的时候让大家点个关注，进粉丝团</li>
+        </ol>
+        <label class="switch big"><input type="checkbox" id="biliPermAck" /> 我已经把这个直播间设成仅粉丝团可发言</label>
+        <p class="gd dim">粉丝团人多了一样会刷，所以名单那道关还是留着，两边一起挡才踏实。</p>
+      </div>
+
+      <div class="gpanel" data-panel="3">
+        <p class="gd">把报名收到的人导进白名单。一行一个，格式随便：<code>uid,昵称</code> 或 <code>昵称,uid</code> 都认，只填 uid 也行；带表头的表格直接选文件。</p>
+        <textarea id="biliUids" rows="5" placeholder="100861,大喵的雨伞&#10;开公交车的大喵,100862&#10;100863"></textarea>
+        <div class="row gap">
+          <button class="primary" id="biliUidImport">导入名单</button>
+          <button class="ghost" id="biliUidFile">选 CSV 文件</button>
+          <input type="file" id="biliUidInput" class="hide" accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values" />
+          <span class="hint" id="biliUidMeta">还没导入</span>
+        </div>
+        <p class="gd dim">报名表里加一栏「B 站 uid」，让大家从个人主页复制数字那串。按 uid 认人比按昵称认准，改名字也绕不过去。</p>
+      </div>
+
+      <div class="gtest">
+        <button class="primary" id="biliTest">通不通 · 连一次试试</button>
+        <span class="hint" id="biliTestMeta">会真连几秒，看能不能收到弹幕</span>
+      </div>
+      <div class="gresult hide" id="biliResult"></div>
+    </div>
+
+    <!-- 常驻接收：向导走完之后，用它把直播间弹幕真正接进大屏 -->
+    <div class="card">
+      <div class="card-h">B 站弹幕 · 常驻接收 <span class="hint" id="brMeta">没开</span></div>
+      <div class="row gap">
+        <button class="primary" id="brStart">开始接收</button>
+        <button class="ghost" id="brStop">停下</button>
+        <span class="grow"></span>
+        <span class="hint" id="brCount"></span>
+      </div>
+      <div class="hint" id="brLast">开起来以后，直播间收到的弹幕会先过名单和敏感词，再飘上大屏。断了会自己接回来。</div>
+      <div class="gresult hide" id="brErr"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">谁能上墙 <span class="hint" id="wlMeta"></span></div>
+      <div class="row gap">
+        <button class="ghost" id="wlMode">严格</button>
+        <button class="ghost" id="wlToggle">展开名单</button>
+        <button class="ghost" id="wlCsvToggle">导入 CSV</button>
+        <span class="grow"></span>
+        <input type="text" id="wlName" class="narrow" placeholder="昵称" maxlength="16" />
+        <input type="text" id="wlUid" class="narrow" placeholder="B站 uid" maxlength="20" />
+        <button id="wlAdd">加人</button>
+      </div>
+      <div class="paste hide" id="wlPaste">
+        <p class="gd"><a href="/assets/samples/whitelist-sample.csv" download>下载 CSV 范例</a>（大喵家族 3 行，填好 uid 和昵称导进来就行）。</p>
+        <textarea id="wlPasteText" rows="4" placeholder="B站uid,昵称&#10;100861,大喵的雨伞&#10;100862,开公交车的大喵&#10;100863"></textarea>
+        <div class="row gap">
+          <button class="ghost" id="wlPasteFile">选 CSV 文件</button>
+          <input type="file" id="wlPasteInput" class="hide" accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values" />
+          <button class="primary" id="wlPasteReplace">整份覆盖</button>
+          <button class="ghost" id="wlPasteAppend">追加合并</button>
+          <span class="hint" id="wlPasteMeta">只填 uid 也行；表头自动跳过</span>
+        </div>
+      </div>
+      <div class="list wl-list hide" id="wlList"></div>
+      <div class="hint">外部弹幕名单外一律拦下；自家手机页不受限；主播 uid 自动放行</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">外部接入码 <span class="hint">给别的弹幕工具用，只在本机显示</span></div>
+      <div class="row">
+        <input type="text" id="extKey" readonly placeholder="在大屏那台机器上打开控制台才有" />
+        <button class="ghost" id="extCopy">复制</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">最近被拦 <span class="hint">按原因分的，改规则就知道挡了谁</span></div>
+      <div class="feed" id="blkFeed"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">弹幕流</div>
+      <div class="feed tall" id="dmFeed"></div>
+    </div>
+  </section>
+
+  <!-- ============ 抽奖 ============ -->
+  <section class="page" data-page="draw">
+    <div class="card">
+      <div class="card-h">抽奖 <span class="hint" id="drawMeta"></span></div>
+      <div class="row gap">
+        <span class="lbl">每轮抽</span>
+        <input type="number" id="drawCount" class="tiny" min="1" max="20" value="1" />
+        <span class="lbl">人</span>
+        <button class="primary" id="drawStart">开始抽奖</button>
+        <label class="switch"><input type="checkbox" id="drawExclude" checked /> 已中奖的不再抽</label>
+      </div>
+      <div class="row gap">
+        <button class="ghost" id="drawUndo">撤销上一轮</button>
+        <button class="ghost" id="drawBoard">大屏挂名单</button>
+        <button class="ghost" id="drawExport">导出中奖名单</button>
+        <button class="ghost" id="drawExportImg">存成图片</button>
+      </div>
+      <div class="hint">名单在左边「名单」那一页管，这里只管抽。上面那两个人数的开关，只在没排轮次的时候生效。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">轮次编排 <span class="hint" id="drawRoundsMeta"></span></div>
+      <div class="list rt-list" id="drawRounds"></div>
+      <div class="row gap">
+        <button class="ghost" id="drawRoundAdd">加一轮</button>
+        <button class="ghost" id="drawRoundsClear">清空编排</button>
+        <span class="hint">排了就按排的走：每轮多少人、奖叫什么、要不要避开前面已经中过的人</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">开奖记录 <span class="hint">一行一轮，包含座号</span></div>
+      <div class="feed tall" id="drawFeed"></div>
+    </div>
+  </section>
+
+  <!-- ============ 现场人员名单 ============ -->
+  <section class="page" data-page="roster">
+    <div class="card">
+      <div class="card-h">现场人员 <span class="hint" id="rosterMeta"></span></div>
+      <div class="row">
+        <input type="text" id="drawAddInput" placeholder="手动加名字" maxlength="12" />
+        <input type="text" id="drawSeatInput" class="narrow" placeholder="座号" maxlength="8" />
+        <button id="drawAdd">加入</button>
+        <input type="text" id="rosterSearch" placeholder="搜名字或座号" />
+      </div>
+      <div class="row gap">
+        <button class="ghost" id="drawPasteToggle">导入 CSV</button>
+        <button class="ghost" id="drawImport">导入预置名单</button>
+        <button class="ghost" id="drawClear">清空名单</button>
+        <span class="hint" id="drawListMeta"></span>
+      </div>
+      <div class="paste hide" id="drawPaste">
+        <p class="gd">一行一个人，<code>昵称,座号</code> 或 <code>座号,昵称</code> 都认，只写昵称也行。表头会自动跳过，Excel、腾讯文档导出的 CSV 直接选文件。<a href="/assets/samples/roster-sample.csv" download>下载 CSV 范例</a>（大喵家族 3 行，照着填就行）。</p>
+        <textarea id="drawPasteText" rows="5" placeholder="大喵的雨伞,1桌&#10;开公交车的大喵,2桌&#10;拿茶杯的大喵"></textarea>
+        <div class="row gap">
+          <button class="ghost" id="drawPasteFile">选 CSV 文件</button>
+          <input type="file" id="drawPasteInput" class="hide" accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values" />
+          <button class="primary" id="drawPasteReplace">整份覆盖</button>
+          <button class="ghost" id="drawPasteAppend">追加合并</button>
+          <span class="hint" id="drawPasteMeta">覆盖会先清空现有名单，中奖记录不动</span>
+        </div>
+      </div>
+      <div class="list wl-list" id="drawList"></div>
+      <div class="hint">名字和座号点着就能改，改完点别处就存下；点右边那个叉，单独把一个人移出去。</div>
+    </div>
+  </section>
+
+  <!-- ============ 投票 ============ -->
+  <section class="page" data-page="vote">
+    <div class="card">
+      <div class="card-h">投票</div>
+      <div class="row">
+        <input type="text" id="voteQ" placeholder="题目，比如：今天最想听哪首" maxlength="40" />
+      </div>
+      <div class="row">
+        <textarea id="voteOpts" rows="4" placeholder="每行一个选项，最多八个"></textarea>
+      </div>
+      <div class="row gap">
+        <button id="voteSet" class="ghost">设定题目</button>
+        <button class="primary" id="voteOpen">开始投票</button>
+        <button id="voteClose">结束投票</button>
+        <button class="ghost" id="voteExport">导出结果</button>
+        <button class="ghost" id="voteExportImg">存成图片</button>
+      </div>
+      <div class="row gap">
+        <button class="ghost" id="voteBankToggle">题库</button>
+        <span class="hint" id="voteBankMeta">题库是空的，提前存几套题，节目单播到投票项就按顺序自动出一套</span>
+      </div>
+      <div class="paste hide" id="voteBank">
+        <p class="gd">一套一行，写成「题目=选项1|选项2|选项3」，竖线隔开选项。节目单里每排一个投票项，播到它就自动出下一套并直接开票。</p>
+        <textarea id="voteBankText" rows="4" placeholder="今天谁的表现最好？=大喵的雨伞|开公交车的大喵|拿茶杯的大喵&#10;下一个节目想看什么？=歌舞|小品|合唱"></textarea>
+        <div class="row gap">
+          <button class="primary" id="voteBankSave">存进题库</button>
+          <button class="ghost" id="voteBankNext">出下一套</button>
+          <span class="hint" id="voteBankHint">存进题库不清当前投票；「出下一套」会换题并清票</span>
+        </div>
+      </div>
+      <div class="row gap">
+        <span class="lbl">倒计时</span>
+        <button class="ghost" data-vt="60">1 分</button>
+        <button class="ghost" data-vt="180">3 分</button>
+        <button class="ghost" data-vt="300">5 分</button>
+        <input type="number" id="voteSecs" min="10" max="3600" placeholder="秒" style="width:110px" />
+        <button class="ghost" id="voteTimerSet">按这个走</button>
+        <button class="ghost" id="voteTimerOff">不计时</button>
+        <span class="mono" id="voteLeft"></span>
+      </div>
+      <div class="hint">按了倒计时就直接开投，到点自己收票，主持人不用守着点结束。</div>
+      <div class="row gap">
+        <span class="lbl">收票途径</span>
+        <button class="ghost" data-vc="danmaku">线上分会场</button>
+        <button class="ghost" data-vc="web">现场扫码</button>
+        <button class="ghost" data-vc="both">两边都收</button>
+      </div>
+      <div class="row gap">
+        <span class="lbl">投票资格</span>
+        <button class="ghost" id="voteStrict">只认名单</button>
+        <span class="mono" id="voteDmStat"></span>
+      </div>
+      <div class="hint">默认只算报名名单里的人。线上按 B 站 uid 认人，现场按手机认，都是一人一票且认第一条。换途径不清已经投的票。</div>
+    </div>
+    <div class="card">
+      <div class="card-h">实时票数</div>
+      <div class="feed tall" id="voteFeed"></div>
+    </div>
+  </section>
+
+  <!-- ============ 竞猜 ============ -->
+  <section class="page" data-page="quiz">
+    <div class="card">
+      <div class="card-h">竞猜抢答 <span class="hint" id="qzMeta"></span></div>
+      <div class="row">
+        <input type="text" id="qzQ" placeholder="这一题的题目，比如：暖暖的生日花是什么" maxlength="80" />
+      </div>
+      <div class="row">
+        <input type="text" id="qzA" placeholder="答案。几个说法都算对就用竖线隔开，比如：勿忘我|勿忘草" maxlength="60" />
+      </div>
+      <div class="row gap">
+        <button class="ghost" id="qzSet">就出这一题</button>
+        <button class="ghost" id="qzPrev">◀ 上一题</button>
+        <button class="ghost" id="qzNext">下一题 ▶</button>
+        <button class="primary" id="qzStart">开始抢答</button>
+        <button id="qzClose">结束抢答</button>
+        <button class="ghost" id="qzReveal">公布答案</button>
+        <button class="ghost" id="qzStrict">只认名单</button>
+      </div>
+      <div class="qz-now" id="qzNow"></div>
+      <div class="hint">点「开始抢答」，大屏亮题，同时开始盯直播间弹幕。第一个答对的人，桌号和昵称当场亮出来，题目随即锁住。答案里的标点、空格、大小写都不计较，去掉标点后对上就算。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">题库 <span class="hint" id="qzBankMeta"></span></div>
+      <div class="row">
+        <textarea id="qzBank" rows="6" placeholder="一行一题，写成「题目=答案」。答案有几个说法都能算对，就写 勿忘我|勿忘草"></textarea>
+      </div>
+      <div class="row gap">
+        <button class="ghost" id="qzBankSave">保存题库</button>
+        <button class="ghost" id="qzBankClear">清空题库</button>
+        <span class="hint">一行一题，写成「题目=答案」。切到节目单里的竞猜项，就按这份题库的顺序往下出</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">抢答记录 <span class="hint" id="qzFeedMeta"></span></div>
+      <div class="feed" id="qzFeed"></div>
+    </div>
+  </section>
+
+  <!-- ============ 图片 ============ -->
+  <section class="page" data-page="image">
+    <div class="card">
+      <div class="card-h">全部图片 <span class="hint" id="imgMeta"></span></div>
+      <div class="list tall" id="imgList"></div>
+      <div class="row gap">
+        <label class="switch"><input type="checkbox" id="imgAuto" /> 自动轮播</label>
+        <span class="grow"></span>
+        <span class="hint">点任意一张直接跳过去放</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">预排播放列表 <span class="hint" id="imgQMeta"></span></div>
+      <div class="row gap">
+        <select class="q-sel" id="imgQSel"></select>
+        <button id="imgQAdd">加入列表</button>
+        <span class="grow"></span>
+        <button class="ghost" id="imgQPrev">上一项</button>
+        <button id="imgQNext">下一项</button>
+        <button class="ghost small" id="imgQClear">清空</button>
+      </div>
+      <div class="rt-list q" id="imgQList"></div>
+      <div class="hint">排好顺序就按这个放：开着自动轮播会照列表转圈，手动点「下一项」到头停住</div>
+    </div>
+  </section>
+
+  <!-- ============ 影像 ============ -->
+  <section class="page" data-page="mv">
+    <div class="card">
+      <div class="card-h">全部影像 <span class="hint" id="mvMeta"></span></div>
+      <div class="list tall" id="mvList"></div>
+      <div class="row gap">
+        <button id="mvPlay">播放</button>
+        <button id="mvPause">暂停</button>
+        <button id="mvStop" class="ghost">回到开头</button>
+      </div>
+      <div class="row">
+        <input type="range" id="mvSeek" min="0" max="1000" value="0" />
+        <span class="mono" id="mvTime">00:00</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">预排播放列表 <span class="hint" id="mvQMeta"></span></div>
+      <div class="row gap">
+        <select class="q-sel" id="mvQSel"></select>
+        <button id="mvQAdd">加入列表</button>
+        <span class="grow"></span>
+        <button class="ghost" id="mvQPrev">上一项</button>
+        <button id="mvQNext">下一项</button>
+        <button class="ghost small" id="mvQClear">清空</button>
+      </div>
+      <div class="rt-list q" id="mvQList"></div>
+      <div class="hint">点「下一项」直接换片从头播</div>
+    </div>
+  </section>
+
+  <!-- ============ 音乐 ============ -->
+  <section class="page" data-page="music">
+    <div class="card">
+      <div class="card-h">全部音乐 <span class="hint" id="muMeta"></span></div>
+      <div class="list tall" id="muList"></div>
+      <div class="row gap">
+        <button id="muPlay">播放</button>
+        <button id="muPause">暂停</button>
+      </div>
+      <div class="row">
+        <input type="range" id="muSeek" min="0" max="1000" value="0" title="拖动调整播放进度" />
+        <span class="mono" id="muTime">00:00</span>
+      </div>
+      <div class="row">
+        <span class="lbl">音量</span>
+        <input type="range" id="muVol" min="0" max="100" value="80" />
+        <span class="mono" id="muVolNum">80%</span>
+      </div>
+      <div class="hint">放影像的时候音乐自动压到一成半，停了自己回来</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">预排播放列表 <span class="hint" id="muQMeta"></span></div>
+      <div class="row gap">
+        <select class="q-sel" id="muQSel"></select>
+        <button id="muQAdd">加入列表</button>
+        <span class="grow"></span>
+        <button class="ghost" id="muQPrev">上一项</button>
+        <button id="muQNext">下一项</button>
+        <button class="ghost small" id="muQClear">清空</button>
+      </div>
+      <div class="rt-list q" id="muQList"></div>
+      <div class="hint">点「下一项」只换曲子，不动画面：图片、PPT 配背景音乐用得上</div>
+    </div>
+  </section>
+
+  <!-- ============ PPT ============ -->
+  <section class="page" data-page="ppt">
+    <div class="card">
+      <div class="card-h">全部 PPT <span class="hint" id="ppMeta"></span></div>
+      <div class="list tall" id="ppList"></div>
+      <div class="row gap">
+        <button class="ghost" id="ppPrev">上一张</button>
+        <button id="ppNext">下一张</button>
+        <span class="grow"></span>
+        <button class="ghost small" id="ppRebuild">重新转图</button>
+      </div>
+      <div class="hint" id="ppTip">media/ppt 里的 pptx 会自动用本机 PowerPoint 导成图片再上屏，第一次要等几秒，之后走缓存；点上面任意一个就直接从头放</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">预排播放列表 <span class="hint" id="ppQMeta"></span></div>
+      <div class="row gap">
+        <select class="q-sel" id="ppQSel"></select>
+        <button id="ppQAdd">加入列表</button>
+        <span class="grow"></span>
+        <button class="ghost" id="ppQPrev">上一项</button>
+        <button id="ppQNext">下一项</button>
+        <button class="ghost small" id="ppQClear">清空</button>
+      </div>
+      <div class="rt-list q" id="ppQList"></div>
+      <div class="hint">列表里排的是「放哪几个 PPT、按什么顺序」；一个 PPT 内部翻页用上面的上一张 / 下一张</div>
+    </div>
+  </section>
+
+  <!-- ============ 外观（边框 + 图层） ============ -->
+  <section class="page" data-page="skin">
+    <div class="card">
+      <div class="card-h">大屏边框 <span class="hint" id="skinMeta"></span></div>
+      <div class="skin-grid" id="skinList"></div>
+      <div class="row gap">
+        <span class="lbl">透明度</span>
+        <input type="range" id="skinOpacity" min="20" max="100" value="100" />
+        <span class="mono" id="skinOpacityNum">100%</span>
+      </div>
+      <div class="row gap">
+        <button class="ghost" id="skinReload">重扫皮肤</button>
+        <button class="ghost" id="skinOff">不用边框</button>
+      </div>
+      <div class="row gap">
+        <span class="lbl">动效</span>
+        <button class="ghost" data-anim="none">不动</button>
+        <button class="ghost" data-anim="breath">呼吸</button>
+        <button class="ghost" data-anim="petals">飘花瓣</button>
+        <span class="hint" id="skinAnimMeta">不动</span>
+      </div>
+      <div class="card-sub">画面让位</div>
+      <div class="row gap">
+        <span class="lbl">缩放</span>
+        <button class="ghost" data-vscale="-1">小一点</button>
+        <input type="range" id="viewScale" min="50" max="100" value="100" />
+        <button class="ghost" data-vscale="1">大一点</button>
+        <span class="mono" id="viewScaleNum">100%</span>
+      </div>
+      <div class="row gap">
+        <span class="lbl">位置</span>
+        <button class="ghost" data-vmove="left">←</button>
+        <button class="ghost" data-vmove="up">↑</button>
+        <button class="ghost" data-vmove="down">↓</button>
+        <button class="ghost" data-vmove="right">→</button>
+        <button class="ghost" id="viewReset">复位</button>
+        <span class="hint" id="viewMeta">边框图不透明会把画面边压住，把画面缩小一点就露出来了</span>
+      </div>
+      <div class="hint">皮肤文件夹里放一张 1920×1080、中间透明的图就是一套。做法见项目里的边框制作说明。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">大屏图层 <span class="hint">列表越靠下，在大屏上越靠前</span></div>
+      <div class="layers" id="layerList"></div>
+      <div class="row gap">
+        <button class="ghost" id="layerReset">恢复默认</button>
+        <span class="hint">连接提示和解锁遮罩固定在所有图层之上，不参与排序</span>
+      </div>
+      <p class="gd dim">边框压住弹幕边缘的字，就把弹幕提到边框上面。抽奖时嫌弹幕挡卡片，把弹幕压到主画面下面，或者把它的透明度拉低。</p>
+    </div>
+  </section>
+
+  <!-- ============ 使用说明 ============ -->
+  <section class="page" data-page="help">
+    <div class="card">
+      <div class="card-h">关于 NikkiStage</div>
+      <p class="gd">NikkiStage（暖暖生贺大屏总控）作者：<b>hprike</b>。首个正式版 v0.2.0 发布于 2026-12-08，之前的 v0.x 都是内测版。</p>
+      <p class="gd" id="aboutRepo"></p>
+    </div>
+    <div class="card">
+      <div class="card-h">从开机到上场 <span class="hint">照这个顺序走一遍</span></div>
+      <p class="gd">双击启动脚本，弹出来的黑窗口是服务本体，别关它。控制台会在笔记本屏打开，大屏那一路会自己跑到副屏上全屏。</p>
+      <p class="gd">先把名单导进去，再到节目单把顺序揽一遍，然后按「彩排」干跑一次，它会报出哪一项缺素材、哪一项名单不够人。</p>
+      <p class="gd">正式开场就按「下一项」往下走。PageDown、右方向键、空格都算下一项，PageUp 和左方向键退回上一项。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">大屏显示在哪块屏 · 副屏位置</div>
+      <p class="gd">想让大屏显示在指定屏幕上，调屏幕位置最省事：打开 open_screen.bat，里面那行 <code>set POS=1920,0</code> 就是副屏左上角的坐标，按你的屏改一下就行。副屏在主屏右边是 1920,0（默认）；在左边是 -1920,0；在上方是 0,-1080；主屏是 2K（2560 宽）就写 2560,0。拿不准的话，Windows 设置 → 显示，拖动两个方块看相对位置，或者按 Win+P 选「扩展」。</p>
+      <p class="gd">也可以临时指定：把 open_screen.bat 拖到命令行后面带个坐标，比如 <code>open_screen.bat -2560,0</code>。大屏窗口打开以后，就算把 Windows 的屏幕排列改回去，大屏窗口还钉在原来那块屏上正常显示，下次启动才按新坐标走。</p>
+      <p class="gd">副屏的缩放要设成 100%，不然全屏窗口会错位、字号会变大变小。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">节目单</div>
+      <p class="gd">每一项只有两个东西：一个名字、一个模块。模块决定切到哪个画面：待机、弹幕墙、图片、影像、音乐、PPT、抽奖、投票、竞猜、中奖名单、黑场、线上分会场。</p>
+      <p class="gd">页面顶上那条一直挂着，写着现在演到哪一项，左右两个键是上一项和下一项。不管你在哪一页，都能直接往下推。</p>
+      <p class="gd">推过去之后，左边的导航会自己跳到这一项对应的模块，接着就能在这个模块里操作了。</p>
+      <p class="gd">下面的列表能改名字、换模块、上下挪、删掉，改完立刻存盘。点左边的数字是直接跳到那一项播。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">名单</div>
+      <p class="gd">现场人员都在这儿。上面一行手动加名字和座号，右边那个框按名字或座号搜。</p>
+      <p class="gd">「导入 CSV」能直接粘一行行名单，也能选文件，Excel 和腾讯文档导出来的都认。整份覆盖会先清空，追加合并只往里加。</p>
+      <p class="gd">每个人的名字和座号点着就能改，改完点别处自己存。右边那个叉是把人移出去，中奖记录不动。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">抽奖</div>
+      <p class="gd">没排轮次就直接填「每轮抽几人」，按开始抽奖，大屏上转起来，两秒多落定。</p>
+      <p class="gd">想按流程走就把「轮次编排」排好：第几轮抽几个、奖品叫什么、要不要避开前面已经中过的人。排了就按排的走，每抽完一轮自动换下一轮的设置。</p>
+      <p class="gd">抽错了按「撤销上一轮」退回去。单个人来不了，到开奖记录里点他名字后面的叉摘掉。「存成图片」出一张 2 倍分辨率的长图。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">投票</div>
+      <p class="gd">填好题目和选项就能开投。收票途径有三种：线上分会场的弹幕、现场扫码、两条都收。</p>
+      <p class="gd">走弹幕的话，观众在直播间发 1、2、3 就算一票，发选项原文也认，按 uid 认人、一人一票、认第一条。</p>
+      <p class="gd">想提前把题备好就存进题库：点「题库」展开，一套一行，写成「题目=选项1|选项2|选项3」。节目单里每排一个投票项，播到它就自动按顺序出下一套并直接开票；不在节目单里也可以点「出下一套」手动换题。彩排会提醒题库还空着或者还没选题。</p>
+      <p class="gd">默认只算名单里的人。来了没报名的朋友，把「只认名单」那个开关点开，谁都能投。</p>
+      <p class="gd">倒计时按分钟选，点下去就直接开投，到点自己收票。不用守着点结束。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">PPT</div>
+      <p class="gd">pptx 放进 media/ppt 里。第一次打开时借本机的 PowerPoint 逐页导成图片，要等一小会儿，屏上有「转图中」的提示，转好就进了缓存，之后秒开，改了文件才重转。</p>
+      <p class="gd">服务启动和每次「重扫媒体」的时候，会顺手把还没转过的 PPT 在后台先转好。开场前点一次「重扫媒体」，播的时候基本不用等。</p>
+      <p class="gd">没装 PowerPoint 的机器也有退路：把 PPT 另存成图片，丢一个同名文件夹进 media/ppt，列表里带「/」的就是，一样能播。</p>
+      <p class="gd">翻页、预排队列都在 PPT 页，点缩略图直接跳到那一页。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">直播流 · 线上分会场</div>
+      <p class="gd">线上分会场播什么由直播流决定，在「直播流」卡片里选：B 站直播间（房间号在下面弹幕页填）、摄像头/采集卡（设备要插在大屏这台机器上，第一次投屏浏览器会问权限，在屏上点一次允许）、其他直播流链接（填 m3u8 或 mp4 地址，RTMP/FLV 要先转成 m3u8 才播得了）。</p>
+      <p class="gd">摄像头那一路的设备清单是大屏授权后报上来的，控制台的下拉框要是空着，先投一次屏就有了。插拔设备后点「刷新设备」。</p>
+      <p class="gd">流源和地址重启不会丢。开场前建议把三个源都投一次确认画面，彩排也会按当前源给提醒。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">竞猜</div>
+      <p class="gd">先把题录进去。竞猜那一页能一口气录一整套，一行一题，写成「题目=答案」。同一个题有好几种说法都算对，就用竖线隔开。</p>
+      <p class="gd">点「开始抢答」，大屏亮出题目，同时开始盯直播间弹幕。谁第一个把答案发出来，屏上就亮出他的桌号和昵称，题目当场锁住，后面再喊的不算。</p>
+      <p class="gd">答案里的空格、标点、大小写都不计较，带一两个字的语气词也认。答案只有一两个字的时候，要求整条弹幕就是它，免得日常聊天被当成答对。</p>
+      <p class="gd">节目单里加一项「竞猜」，切到那一项就按题库顺序出下一题，同时开始盯弹幕。想临时换题，就在上面直接写题目和答案，点「就出这一题」。</p>
+      <p class="gd">主持人自己在控制台发的弹幕也算一次抢答，彩排时不用另开小号；手机页扫码进来的人在现场名单里，同样算得对。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">弹幕</div>
+      <p class="gd">填上房间号，点「接上」就开始收。收到多少、上墙多少、挡下多少，卡片上一直有着数。</p>
+      <p class="gd">不想让谁上墙，把人加进白名单，或者把模式切成只放名单内。敏感词那一栏逗号隔开，命中的直接挡掉。</p>
+      <p class="gd">关键词高亮：粘一行词进去，命中的弹幕整条发亮。「钉」能把一条挂在屏角，最多三条，投票和抽奖场景会自动收起来。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">图片 · 影像 · 音乐</div>
+      <p class="gd">图片放在程序目录的 media/images 里，影像放 media/mv 里，音乐放 media/music 里。放完在左下角点「重扫媒体」。</p>
+      <p class="gd">图片能自动轮播，间隔几秒可以调。影像和音乐都能在控制台拖着进度条跳到任意位置，影像放完自动停在最后一帧。放影像的时候音乐自动压到一成半。</p>
+      <p class="gd">总览那一页也放了一份音乐播放器，播放、暂停、切歌、音量都在，控场时不用专门切到音乐页。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">外观 · 边框与图层</div>
+      <p class="gd">边框是一张中间透明的图，放在 media/skins 里，重扫一下就能选。透明度能调，动效有呼吸和飘花瓣。</p>
+      <p class="gd">边框图要是四周不透明，会把画面边缘压住。用「画面让位」那一块把画面缩小一点，再用方向键挪到合适的位置，边框就只框在画面外边了。</p>
+      <p class="gd">同一页下面还有图层顺序。边框压住弹幕的字，就把弹幕提到边框上面；抽奖时嫌弹幕挡卡片，把弹幕压到主画面下面就行。每层还能单独调透明度。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">现场检查 · 彩排 · 备份</div>
+      <p class="gd">总览那一页的「现场检查」分红黄绿。白名单是空的、大屏没连上、投票走弹幕但弹幕没在收，都会红着报出来。</p>
+      <p class="gd">彩排是干跑，不切画面也不播东西，只把节目单从头到尾核一遍。缺素材、名单不够、PPT 没转出来、投票没题，一次全列出来。大屏窗口那条按真实连接数报，彩排前先把大屏打开。</p>
+      <p class="gd">一键备份会把配置、边框皮肤、中奖记录打成一个 zip，换台机器解压就能接着用。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">手机端</div>
+      <p class="gd">同一局域网下，手机打开控制台地址后面加 /wall 那个页面，能看弹幕墙、能签到、能投票、能看谁中奖了。</p>
+      <p class="gd">大屏上开着的那一页，手机这边不会跟着切场景，只管自己看自己的。</p>
+    </div>
+  </section>
+</main>
+
+<aside class="pv">
+  <div class="pv-head">大屏预览 <span class="hint" id="pvHint">实时 · 静音</span></div>
+  <div class="pv-box"><iframe id="pvFrame" src="/screen?preview=1" title="大屏预览" tabindex="-1"></iframe></div>
+  <div class="pv-foot" id="pvFoot">—</div>
+</aside>
+
+<footer class="foot">
+  <span id="toast"></span>
+</footer>
+<script src="/assets/control.js?v=__V__"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <!--
+    边框皮肤模板 —— 存成 media/skins/你的名字.svg 就能用。
+    规矩只有三条：
+      1. 中间那块必须什么都没有（透明），在它上面的内容大屏才透得出来；
+      2. 边带别超过 90px 宽（1080p 基准），弹幕要从边上飞过去；
+      3. 用浅色，大屏和投影仪亮度低，深色线看不见。
+  -->
+  <defs>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbeecd"/>
+      <stop offset="1" stop-color="#e3c489"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 外框：x/y 是左上角，width/height 是框的大小，stroke-width 是线粗 -->
+  <rect x="30" y="30" width="1860" height="1020" rx="28" ry="28"
+        fill="none" stroke="url(#c)" stroke-width="2.4"/>
+
+  <!-- 内框：往里缩一圈做双线，看起来更精致 -->
+  <rect x="50" y="50" width="1820" height="980" rx="16" ry="16"
+        fill="none" stroke="url(#c)" stroke-width="1" opacity="0.4"/>
+
+  <!-- 四角：可以放自己的花纹，注意别超过 240×240，也别飞出画布 -->
+  <g fill="url(#c)" opacity="0.85">
+    <circle cx="110" cy="110" r="18"/>
+    <circle cx="1810" cy="110" r="18"/>
+    <circle cx="110" cy="970" r="18"/>
+    <circle cx="1810" cy="970" r="18"/>
+  </g>
+</svg>

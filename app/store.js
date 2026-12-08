@@ -1,0 +1,2894 @@
+'use strict';
+/**
+ * 暖暖生贺大屏总控 —— 状态机与指令处理
+ * 零依赖。所有状态集中在这里，前端只负责渲染，控制台只负责下命令。
+ */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const csv = require('../tools/csv');
+const pptconv = require('./pptconv');
+
+const IMG_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'];
+const AUD_EXT = ['.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg'];
+const VID_EXT = ['.mp4', '.webm', '.m4v', '.mov'];
+// PPT 不会真的被浏览器播，是先用 PowerPoint 导成图，再当图片放（见 pptconv.js）
+const PPT_EXT = ['.ppt', '.pptx', '.pptm', '.pps', '.ppsx'];
+// 有预排列表的四个模块。列表里存文件名，序号 -1 表示「还没开始走」
+const QUEUE_KINDS = ['image', 'mv', 'music', 'ppt'];
+// 队列叫 image，媒体清单叫 images —— 名字对不上，统一在这儿翻译
+const MEDIA_OF_QUEUE = { image: 'images', mv: 'mv', music: 'music', ppt: 'ppt' };
+// 边框皮肤：矢量也行，SVG 放到 4K 屏上不掉画质
+const SKIN_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.svg'];
+// 节目单能用的类型，控制台新建时按这个表给候选
+const PROGRAM_KINDS = ['standby', 'danmaku', 'live', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'black'];
+const KIND_DEFAULT_TITLE = {
+  standby: '待机', danmaku: '弹幕墙', live: '线上分会场', image: '图片轮播',
+  mv: '影像', music: '音乐', ppt: 'PPT', draw: '抽奖', vote: '投票', quiz: '竞猜',
+  board: '中奖名单', black: '黑场',
+};
+
+/** 座号统一去掉空白：「10 桌」「10桌」「10  桌」都当同一个，不然大屏上一排看着乱 */
+function cleanSeat(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, '').slice(0, 8);
+}
+
+/** 把一个 0~1 的比例收进来。传进来的不是数字（空、文字）就保持原值，别把它算成 NaN */
+function clamp01(v, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return typeof fallback === 'number' ? fallback : 1;
+  return Math.max(0, Math.min(1, n));
+}
+
+function scanDir(dir, exts) {
+  try {
+    return fs.readdirSync(dir)
+      .filter((f) => exts.includes(path.extname(f).toLowerCase()))
+      .filter((f) => !f.startsWith('.'))
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  } catch (e) {
+    return [];
+  }
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+class Store {
+  constructor({ root }) {
+    this.root = root;
+    this.mediaRoot = path.join(root, 'media');
+    this.dataDir = path.join(root, 'data');
+    this.stateFile = path.join(this.dataDir, 'state.json');
+    this.listeners = new Set();
+    this.seq = 0;
+    this.recent = [];          // 最近弹幕，重连补发用
+    this.playback = {
+      mv: { playing: false, time: 0, duration: 0 },
+      music: { playing: false, time: 0, duration: 0 },
+    };
+    this.voteTokens = Object.create(null); // token -> optionId，手机网页那边投的
+    this.voteUids = Object.create(null);   // uid -> {opt, at}，直播间弹幕那边投的
+    this.participants = [];    // {id, name, at}
+    this.winners = [];         // {name, at, round}
+    this.messages = [];        // 持久化最近 300 条（只为补发和存档，不是总数）
+    this.msgTotal = 0;         // 累计进墙弹幕数，不受 300 条上限影响
+    this.playlist = [];        // 节目单
+    this._imgTickAt = 0;       // 轮播计时基准
+    this._emitPending = false;
+    this._saveTimer = null;
+    // 弹幕准入
+    this.whitelist = { mode: 'strict', people: [] };
+    this.wlUids = new Set();
+    this.wlNames = new Set();
+    this.banned = [];
+    this.blocked = { count: 0, reasons: Object.create(null), recent: [] };
+    this._rate = new Map();    // 发送人 -> 最近时间戳
+    this._lastText = new Map();
+    this._lastBlockTouch = 0;
+    // 表情表 key -> { file }
+    this.emotes = {};
+    this._emoteKeys = [];
+    // 边框皮肤
+    this.skinRoot = path.join(this.mediaRoot, 'skins');
+    this._skinOff = false;
+    // B 站直连配置，单独放 data/ 不进版本快照（cookie 不能被打包）
+    this.biliFile = path.join(this.dataDir, 'bili.json');
+    this.bili = { roomId: '', cookie: '', cookieAt: 0, hostUid: '', permAck: false, lastTest: null };
+    // 大屏本机的摄像头/采集卡清单，由大屏页面授权后报上来，只存内存不落盘
+    this.streamDevices = [];
+    // 常驻弹幕桥，由 server 注入（store 自己不认识网络）
+    this.bridge = null;
+    // 压测口径：每秒进/出的弹幕条数，控制台和控制脚本都看这个
+    this.metrics = { in: 0, out: 0, secIn: 0, secOut: 0, peakIn: 0, peakOut: 0, _t: Date.now(), _nIn: 0, _nOut: 0, clients: 0 };
+    this.perf = null;          // 大屏回报的帧率，不带 perf 参数的大屏不上报
+    this.state = this._default();
+    this.refreshMedia();
+    this._load();
+    this.refreshMedia();
+    // 上次开着 PPT，重启就接着开着；图还在缓存里，不用再等转图
+    if (this._restorePpt && this.state.media.ppt.includes(this._restorePpt.deck)) {
+      this._openDeck(this._restorePpt.deck, this._restorePpt.index);
+      this._restorePpt = null;
+    }
+    this.refreshSkins();
+    this._loadPlaylist();
+    this._loadPolicy();
+    this._loadEmotes();
+    this._loadBili();
+    this._startTicker();
+  }
+
+  _default() {
+    let version = '0.0.0';
+    let label = '';
+    let date = '';
+    let author = '';
+    try {
+      const v = require(path.join(this.root, 'version.json'));
+      version = v.version || version;
+      label = v.label || '';
+      date = v.date || '';
+      author = v.author || '';
+    } catch (e) {}
+    return {
+      version,
+      versionLabel: label,
+      versionDate: date,
+      author,
+      startedAt: Date.now(),
+      scene: 'standby',
+      overlay: { danmaku: true },
+      media: { images: [], music: [], mv: [], ppt: [] },
+      image: { index: 0, autoplay: false, interval: 8 },
+      mv: { file: null, playing: false, seekTo: null },
+      music: { file: null, playing: false, volume: 0.8, loopAll: true, seekTo: null },
+      // PPT：deck 是 media/ppt 里的文件名；slides 是导出来的图（相对 media 的路径）。
+      // status: idle / converting / error —— 转图要几秒，主持人得知道屏上还没起来
+      ppt: { deck: null, index: 0, total: 0, slides: [], status: 'idle', error: '' },
+      // 预排播放列表：每个模块一条队列，qat 是走到第几项（-1 = 还没开始）
+      queues: { image: [], mv: [], music: [], ppt: [] },
+      qat: { image: -1, mv: -1, music: -1, ppt: -1 },
+      danmaku: {
+        speed: 9, paused: false, lanes: 10,
+        // 关键词高亮：命中的弹幕在大屏上发光，控制台里也标一下。
+        // 现场词表是随手改的，所以跟着 state 一起存，重开不用重填。
+        hl: { on: true, words: [] },
+        // 精选上墙：主持人挑几条钉在大屏右上角，最多三条，谁也别挤下去
+        pinned: [],
+      },
+      // 直播流模块：场景 live 播什么由它决定。source: bili=B站直播间 / device=摄像头或采集卡 / url=自定义拉流地址
+      streams: { source: 'bili', url: '', deviceId: '', deviceLabel: '' },
+      // view 是画面自己的位置：边框不透明会压住边缘，靠它把画面缩小挪进去
+      skin: { list: [], current: '', opacity: 1, anim: 'none', view: { scale: 1, x: 0, y: 0 } },
+      // 大屏图层：数组顺序就是叠放顺序，z 由顺序算（screen.js 里 index*10）。
+      // 现场偶尔需要把弹幕提到边框上面，或者把背景光斑关掉，都从这里调。
+      layers: [
+        { key: 'bg', name: '背景光斑', on: true, opacity: 1 },
+        { key: 'scene', name: '主画面', on: true, opacity: 1 },
+        { key: 'danmaku', name: '弹幕', on: true, opacity: 1 },
+        { key: 'skin', name: '边框', on: true, opacity: 1 },
+      ],
+      // rounds 是预先排好的轮次：每轮几个人、叫什么奖、要不要和前面几轮去重。
+      // 排了轮次就按轮次走，没排就退回 count + excludeWinners 的老路子。
+      draw: {
+        candidates: [], excludeWinners: true, rolling: false, last: null, lastResults: [],
+        count: 1, round: 0, rounds: [], prize: '',
+      },
+      // 投票：endsAt 是服务器的绝对时间，大屏只拿它算剩余秒数。
+      // 用绝对时间而不是倒计时，断线重连以后表还是准的。
+      vote: {
+        question: '', options: [], open: false, closed: false, total: 0, endsAt: 0, remain: 0,
+        // 题库：提前存好的几套题（题目+选项）。节目单播到投票项就按顺序取下一套，直接开票
+        bank: [], bankAt: -1,
+        // 票从哪来：danmaku 只收直播间弹幕，web 只收手机网页，both 两条都收
+        channel: 'danmaku',
+        // 默认只认白名单（报名的人）。主持人可以手动放开，放开后谁都能投
+        strict: true,
+        // 开票时刻。开票之前那些老弹幕不能算，不然一开就有几百票
+        openedAt: 0,
+        totalD: 0, totalW: 0,
+        // 弹幕这边收了多少、为什么没算，给主持人看
+        dm: { accepted: 0, dup: 0, outsider: 0, invalid: 0 },
+      },
+      program: { index: -1, total: 0, title: '', kind: '', items: [] },
+      // 竞猜：主持人预设题目和答案，点开始就在大屏上亮题，同时盯弹幕。
+      // bank 是一整套题（节目单里也能单独写一题），index 指到第几题。
+      // 抢答是「第一个人答对就停」，所以 winner 一有值就自动收口，别让后来的人也亮出来。
+      quiz: {
+        bank: [], index: -1, q: '', a: '',
+        open: false, showAnswer: false, startedAt: 0,
+        strict: true,
+        winner: null,     // {name, seat, text, at}
+        answers: [],      // 一场下来每题谁先答对
+        dm: { accepted: 0, late: 0, outsider: 0, invalid: 0 },
+        total: 0,
+      },
+      stats: { participants: 0, messages: 0, votes: 0 },
+    };
+  }
+
+  // ---------- 媒体 ----------
+  /**
+   * media/ppt 里认两种东西：
+   *   1）真 PPT 文件，现场导成图片（慢，只导一次）
+   *   2）一个装着图片的文件夹（名字结尾加 / 当标识）—— 给没装 PowerPoint 的机器留的退路，
+   *      手动把 PPT 另存成图片丢进去就能播
+   */
+  _scanDecks() {
+    const dir = path.join(this.mediaRoot, 'ppt');
+    const decks = scanDir(dir, PPT_EXT);
+    try {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+        if (scanDir(path.join(dir, ent.name), IMG_EXT).length) decks.push(ent.name + '/');
+      }
+    } catch (e) { /* 目录不存在就是没有 */ }
+    return decks.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }
+
+  refreshMedia() {
+    this.state.media = {
+      images: scanDir(path.join(this.mediaRoot, 'images'), IMG_EXT),
+      music: scanDir(path.join(this.mediaRoot, 'music'), AUD_EXT),
+      mv: scanDir(path.join(this.mediaRoot, 'mv'), VID_EXT),
+      ppt: this._scanDecks(),
+    };
+    const m = this.state.media;
+    // 修正越界索引
+    if (this.state.image.index >= m.images.length) this.state.image.index = 0;
+    if (this.state.mv.file && !m.mv.includes(this.state.mv.file)) {
+      this.state.mv.file = m.mv[0] || null;
+      this.state.mv.playing = false;
+    }
+    if (!this.state.mv.file && m.mv.length) this.state.mv.file = m.mv[0];
+    if (this.state.music.file && !m.music.includes(this.state.music.file)) {
+      this.state.music.file = m.music[0] || null;
+      this.state.music.playing = false;
+    }
+    if (!this.state.music.file && m.music.length) this.state.music.file = m.music[0];
+    // PPT 预转：没转过的 deck 在后台先转好，主持人点开的时候不用等
+    this._preconvertPpt();
+    // 文件被删了还挂着，点「下一项」就会一头撞空，这里顺手摘掉
+    const P = this.state.ppt;
+    if (P.deck && !m.ppt.includes(P.deck)) {
+      P.deck = null; P.slides = []; P.index = 0; P.total = 0; P.status = 'idle'; P.error = '';
+    }
+    // 预排列表里被删掉的文件也摘掉，序号跟着收
+    for (const k of QUEUE_KINDS) {
+      const list = m[MEDIA_OF_QUEUE[k]] || [];
+      const q = (this.state.queues[k] || []).filter((f) => list.includes(f));
+      this.state.queues[k] = q;
+      const at = this.state.qat[k];
+      this.state.qat[k] = at >= q.length ? q.length - 1 : at;
+    }
+    return this.state.media;
+  }
+
+  // ---------- PPT 预转 ----------
+  // 开场前把 media/ppt 里的 pptx 在后台先转成图，主持人点开就不用干等。
+  // 一次只转一个（PowerPoint 的 COM 经不起并发），失败的这场活动内不重试。
+  _preconvertPpt() {
+    if (!this._pptPreQueue) { this._pptPreQueue = []; this._pptPreRunning = false; this._pptPreFailed = {}; }
+    const decks = this.state.media.ppt.filter((d) => !d.endsWith('/') && PPT_EXT.includes(path.extname(d).toLowerCase()));
+    for (const deck of decks) {
+      const srcFile = path.join(this.mediaRoot, 'ppt', deck);
+      // 失败过的这场不再反复试；但文件改过（大小或时间变了）就再给一次机会
+      if (this._pptPreFailed[deck] && this._pptPreFailed[deck] === pptconv.stampOf(srcFile)) continue;
+      const dir = pptconv.cacheDirOf(this.mediaRoot, deck);
+      if (pptconv.readManifest(dir, srcFile, deck)) continue;  // 缓存还好好的
+      if (!this._pptPreQueue.includes(deck)) this._pptPreQueue.push(deck);
+    }
+    this._pptPreNext();
+  }
+
+  _pptPreNext() {
+    if (this._pptPreRunning) return;
+    const deck = this._pptPreQueue.shift();
+    if (!deck) return;
+    this._pptPreRunning = true;
+    console.log('[ppt] 预转 ' + deck);
+    this._convertDeck(deck)
+      .then((r) => {
+        console.log('[ppt] 预转' + (r && r.ok ? '完成（' + r.slides.length + ' 页）' : '失败：' + ((r && r.error) || '不知道为啥')));
+        if (!r || !r.ok) this._pptPreFailed[deck] = pptconv.stampOf(path.join(this.mediaRoot, 'ppt', deck));
+      })
+      .catch(() => { this._pptPreFailed[deck] = pptconv.stampOf(path.join(this.mediaRoot, 'ppt', deck)); })
+      .then(() => {
+        this._pptPreRunning = false;
+        this._pptPreNext();
+      });
+  }
+
+  /**
+   * 转一个 deck，返回 Promise<结果>。同一个 deck 同一时间只转一份：
+   * 后台预转和主持人点开放大可能撞上同一个文件，PowerPoint 那个接口经不起两个一起跑，
+   * 后开的还会把先开的导出图清掉。谁先来谁转，后来的等同一份结果。
+   */
+  _convertDeck(deck) {
+    if (!this._pptJobs) this._pptJobs = new Map();
+    const running = this._pptJobs.get(deck);
+    if (running) return running;
+    const srcFile = path.join(this.mediaRoot, 'ppt', deck);
+    const dir = pptconv.cacheDirOf(this.mediaRoot, deck);
+    const job = pptconv.convert(srcFile, dir, deck).then((r) => {
+      this._pptJobs.delete(deck);
+      return r;
+    }, (e) => {
+      this._pptJobs.delete(deck);
+      return { ok: false, error: (e && e.message) || '转图失败', slides: [] };
+    });
+    this._pptJobs.set(deck, job);
+    return job;
+  }
+
+  // ---------- PPT ----------
+  /** 打开一个 PPT：有缓存直接用，没有就后台转，转完自己推一次状态 */
+  _openDeck(deck, slide) {
+    const S = this.state;
+    if (!deck) return { ok: false, error: '先选一个 PPT' };
+    if (!S.media.ppt.includes(deck)) return { ok: false, error: 'media/ppt 里没有这个文件' };
+    const at = Math.max(0, Number(slide) || 0);
+
+    if (deck.endsWith('/')) {
+      // 图片文件夹那种，不用转，直接列
+      const base = deck.slice(0, -1);
+      const files = scanDir(path.join(this.mediaRoot, 'ppt', base), IMG_EXT);
+      if (!files.length) return { ok: false, error: '这个文件夹里没有图片' };
+      S.ppt = {
+        deck, index: Math.min(at, files.length - 1), total: files.length, status: 'idle', error: '',
+        slides: files.map((f) => 'ppt/' + base + '/' + f),
+      };
+      return { ok: true, deck, total: files.length, index: S.ppt.index };
+    }
+
+    const srcFile = path.join(this.mediaRoot, 'ppt', deck);
+    const dir = pptconv.cacheDirOf(this.mediaRoot, deck);
+    const man = pptconv.readManifest(dir, srcFile, deck);
+    if (man) {
+      S.ppt = {
+        deck, index: Math.min(at, man.slides.length - 1), total: man.slides.length, status: 'idle', error: '',
+        slides: man.slides.map((n) => 'ppt/.slides/' + pptconv.hashOf(deck) + '/' + n),
+      };
+      return { ok: true, deck, total: S.ppt.total, index: S.ppt.index, cached: true };
+    }
+
+    // 没缓存：先占位，免得主持人盯着黑屏不知道在干嘛
+    // 正在转的就别再起一份了，点第二下只是想知道「好了没」
+    if (S.ppt.deck === deck && S.ppt.status === 'converting') return { ok: true, deck, converting: true };
+    S.ppt = { deck, index: 0, total: 0, slides: [], status: 'converting', error: '' };
+    this._convertDeck(deck).then((r) => {
+      // 转的过程中主持人可能已经换另一个 PPT 了，那就别把结果盖回去
+      if (this.state.ppt.deck !== deck) return;
+      if (!r.ok) {
+        this.state.ppt.status = 'error';
+        this.state.ppt.error = r.error || '转图失败';
+        this.state.ppt.slides = [];
+        this.state.ppt.total = 0;
+        this.touch();
+        return;
+      }
+      this.state.ppt.slides = r.slides.map((n) => 'ppt/.slides/' + pptconv.hashOf(deck) + '/' + n);
+      this.state.ppt.total = r.slides.length;
+      this.state.ppt.index = Math.min(at, r.slides.length - 1);
+      this.state.ppt.status = 'idle';
+      this.state.ppt.error = '';
+      this._save();
+      this.touch();
+    });
+    return { ok: true, deck, converting: true };
+  }
+
+  _pptStep(step) {
+    const P = this.state.ppt;
+    if (!P.deck) return { ok: false, error: '先在上面的清单里点一个 PPT' };
+    if (!P.total) return { ok: false, error: P.status === 'converting' ? '还在转图，等两秒' : '这个 PPT 还没有页面' };
+    P.index = Math.max(0, Math.min(P.total - 1, P.index + step));
+    this.state.scene = 'ppt';
+    this._save();
+    this.touch();
+    return { ok: true, index: P.index, total: P.total };
+  }
+
+  // ---------- 边框皮肤 ----------
+  /**
+   * 扫 media/skins。文件名就是名字；想改名/设默认透明度，就放一个同名 .json：
+   *   {"title": "描金·暖金", "opacity": 0.95}
+   * 一张图 = 一套皮肤，中间必须透明，这样底下内容能透出来。
+   */
+  refreshSkins() {
+    const S = this.state.skin;
+    const files = scanDir(this.skinRoot, SKIN_EXT);
+    S.list = files.map((f) => {
+      let title = f.replace(/\.[^.]+$/, '').replace(/^\d+[_\-.\s]*/, '');
+      let opacity;
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(this.skinRoot, f.replace(/\.[^.]+$/, '') + '.json'), 'utf8'));
+        if (meta && meta.title) title = String(meta.title).slice(0, 20);
+        if (meta && typeof meta.opacity === 'number') opacity = Math.max(0, Math.min(1, meta.opacity));
+      } catch (e) { /* 没有同名 json 就按文件名来 */ }
+      return { file: f, title, opacity };
+    });
+    if (!S.list.some((x) => x.file === S.current)) {
+      // 皮肤文件被删了，或者第一次跑：没手动关过就默认挂第一张
+      S.current = this._skinOff || !S.list.length ? '' : S.list[0].file;
+    }
+    console.log('[store] 边框皮肤 ' + S.list.length + ' 个，当前 ' + (S.current || '不用'));
+    return S.list;
+  }
+
+  // ---------- 节目单 ----------
+  _loadPlaylist() {
+    try {
+      const f = path.join(this.root, 'config', 'playlist.json');
+      const raw = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : []);
+      // 老节目单里那些备注、图名、抽奖人数一概不带了：
+      // 现在一项就是「名字 + 模块」，参数各回各的页面调，读进来顺手把旧字段丢掉
+      this.playlist = list
+        .filter((it) => it && typeof it === 'object')
+        .slice(0, 80)
+        .map((it) => ({
+          title: String(it.title || '').slice(0, 30),
+          kind: String(it.kind || 'standby').toLowerCase(),
+        }));
+    } catch (e) {
+      this.playlist = [];
+    }
+    if (this.state.program.index >= this.playlist.length) this.state.program.index = this.playlist.length - 1;
+    this._syncProgramView();
+    return this.playlist;
+  }
+
+  /**
+   * 把内存里的节目单写回 config/playlist.json。
+   * 只在控制台增删改节目单时调，读取还是走 _loadPlaylist。
+   */
+  _writePlaylist() {
+    try {
+      const f = path.join(this.root, 'config', 'playlist.json');
+      const out = {
+        _readme: '节目单。一项只有 title（名字）和 kind（用哪个模块），控制台按「下一项」就按这个顺序走。kind 可选：standby / danmaku / live / image / mv / music / ppt / draw / vote / quiz / board / black。',
+        items: this.playlist,
+      };
+      fs.writeFileSync(f, JSON.stringify(out, null, 2) + '\n', 'utf8');
+      return true;
+    } catch (e) {
+      console.error('[store] 节目单写不进去', e.message);
+      return false;
+    }
+  }
+
+  /**
+   * 节目单的一项只有两个东西：叫什么、用哪个模块。
+   * 具体放几张图、抽几个人、出什么题，都归那个模块自己的页面管，
+   * 节目单只排顺序，排起来才快。
+   */
+  _newProgramItem(kind) {
+    return { title: KIND_DEFAULT_TITLE[kind] || '新的一项', kind };
+  }
+
+  _syncProgramView() {
+    const P = this.state.program;
+    P.total = this.playlist.length;
+    P.items = this.playlist.map((it, i) => ({
+      i,
+      title: it.title || '第 ' + (i + 1) + ' 项',
+      kind: it.kind || 'standby',
+    }));
+    // 正在播的节目名单独存，节目单被改后历史项不会突然改标题
+    if (P.index >= 0 && this.playlist[P.index]) {
+      P.title = this.playlist[P.index].title || '';
+      P.kind = this.playlist[P.index].kind || '';
+    } else {
+      P.title = ''; P.kind = '';
+    }
+    return P;
+  }
+
+  /** 在媒体列表里按名字找，先精确、再不区分扩展名的包含匹配 */
+  _findFile(list, name) {
+    if (!name) return null;
+    const n = String(name).trim();
+    if (list.includes(n)) return n;
+    const bare = n.replace(/\.[^.]+$/, '').toLowerCase();
+    return list.find((f) => f.toLowerCase() === bare || f.toLowerCase().includes(bare)) || null;
+  }
+
+  /** 播某个文件：四个模块各走各的，返回 {ok, error} */
+  _playFile(kind, file) {
+    const S = this.state;
+    if (kind === 'image') {
+      const i = (S.media.images || []).indexOf(file);
+      if (i < 0) return { ok: false, error: '图片清单里没有这张' };
+      S.image.index = i;
+      S.scene = 'image';
+      this._imgTickAt = Date.now();
+      return { ok: true };
+    }
+    if (kind === 'mv') {
+      if (!(S.media.mv || []).includes(file)) return { ok: false, error: '视频清单里没有这个' };
+      S.mv.file = file; S.mv.playing = true; S.mv.seekTo = 0; S.scene = 'mv';
+      return { ok: true };
+    }
+    if (kind === 'music') {
+      if (!(S.media.music || []).includes(file)) return { ok: false, error: '音乐清单里没有这首' };
+      S.music.file = file; S.music.playing = true;
+      // 只有屏上没画面时才把唱片推上去：现场很常见的是背景音乐配着图片 / PPT 走
+      if (!['image', 'mv', 'ppt'].includes(S.scene)) S.scene = 'music';
+      return { ok: true };
+    }
+    if (kind === 'ppt') {
+      const r = this._openDeck(file, 0);
+      if (r && r.ok) S.scene = 'ppt';
+      return r;
+    }
+    return { ok: false, error: '不认识的模块 ' + kind };
+  }
+
+  /** 预排列表走一格。到头停住不循环：按不动了，主持人就知道排的放完了 */
+  _queueStep(kind, step) {
+    const S = this.state;
+    const q = S.queues[kind] || [];
+    if (!q.length) return { ok: false, error: '预排列表还是空的，先用下拉框往里加几项' };
+    let at = S.qat[kind];
+    if (at < 0) at = step > 0 ? -1 : 0;
+    let n = at + step;
+    if (n < 0) n = 0;
+    if (n > q.length - 1) n = q.length - 1;
+    const r = this._playFile(kind, q[n]);
+    if (!r || r.ok === false) return r || { ok: false, error: '这一项播不了' };
+    const moved = n !== at;
+    S.qat[kind] = n;
+    this._save();
+    this.touch();
+    return { ok: true, index: n, total: q.length, file: q[n], atEnd: !moved };
+  }
+
+  /** 执行一个节目条目 */
+  _applyProgram(item) {
+    const kind = item.kind || 'standby';
+    const S = this.state;
+    const note = [];
+    switch (kind) {
+      case 'standby':
+      case 'danmaku':
+      case 'board':
+        this.command('set_scene', { scene: kind });
+        break;
+      case 'live': {
+        // 直播流连线。B 站没房间号、链接没填，都等于没东西可投，别把大屏切成黑的
+        const st = this.state.streams;
+        if (st.source === 'bili' && !this.bili.roomId) { note.push('直播流选的 B 站直播间还没填房间号'); break; }
+        if (st.source === 'url' && !st.url) { note.push('直播流选的自定义链接还没填地址'); break; }
+        this.command('set_scene', { scene: 'live' });
+        break;
+      }
+      case 'black':
+        this.command('panic', { mode: 'black' });
+        break;
+      case 'image': {
+        // 就算目录是空的，画面也得切过去：按了「下一项」屏上没反应，主持人只会以为卡了
+        this.command('set_scene', { scene: 'image' });
+        if (!S.media.images.length) { note.push('图片目录是空的，往 media/images 里放图'); break; }
+        // 排过预排列表就按排的走，没排就按目录顺序
+        if ((S.queues.image || []).length) this._queueStep('image', 1);
+        else this.command('image', { action: 'next' });
+        this.command('image', { action: 'autoplay', on: true });
+        break;
+      }
+      case 'mv': {
+        this.command('set_scene', { scene: 'mv' });
+        if (!S.media.mv.length) { note.push('视频目录是空的，往 media/mv 里放片子'); break; }
+        if ((S.queues.mv || []).length) this._queueStep('mv', 1);
+        else {
+          this.command('mv', { action: 'next' });
+          this.command('mv', { action: 'play' });
+        }
+        break;
+      }
+      case 'music': {
+        this.command('set_scene', { scene: 'music' });
+        if (!S.media.music.length) { note.push('音乐目录是空的，往 media/music 里放曲子'); break; }
+        if ((S.queues.music || []).length) this._queueStep('music', 1);
+        else {
+          this.command('music', { action: 'next' });
+          this.command('music', { action: 'play' });
+        }
+        break;
+      }
+      case 'ppt': {
+        this.command('set_scene', { scene: 'ppt' });
+        if (!S.media.ppt.length) { note.push('PPT 目录是空的，把 pptx 放进 media/ppt'); break; }
+        if ((S.queues.ppt || []).length) {
+          this._queueStep('ppt', 1);
+        } else {
+          const cur = S.ppt.deck;
+          const i = (S.media.ppt || []).indexOf(cur);
+          const next = S.media.ppt[(i + 1 + S.media.ppt.length) % S.media.ppt.length];
+          const r = this._openDeck(next, 0);
+          if (!r.ok) note.push(r.error || '打不开这个 PPT');
+        }
+        break;
+      }
+      case 'draw': {
+        // 抽几个人、排了几轮，在抽奖页管；节目单只负责把画面切过去
+        this.command('set_scene', { scene: 'draw' });
+        break;
+      }
+      case 'vote': {
+        // 题库里排了套题就按顺序取下一套直接开票；没排题库就照旧，投票页设过题才开
+        const V = S.vote;
+        if (V.bank && V.bank.length) {
+          this.command('vote', { action: 'bank_next' });
+          this.command('vote', { action: 'open' });
+          break;
+        }
+        if ((S.vote.options || []).length) this.command('vote', { action: 'open' });
+        else { this.command('set_scene', { scene: 'vote' }); note.push('投票还没设题，先去投票页填题目和选项，或先存几套进题库'); }
+        break;
+      }
+      case 'quiz': {
+        // 题库有下一题就往下一题走，否则重亮当前这题；答题和判分都在竞猜页
+        const bank = S.quiz.bank || [];
+        let r = { ok: false };
+        if (bank.length) r = this.command('quiz', { action: 'next' });
+        if (!r.ok) r = this.command('quiz', { action: 'start' });
+        if (!r.ok) {
+          this.command('set_scene', { scene: 'quiz' });
+          note.push(r.error || '竞猜还没有题，先去竞猜页录题');
+          break;
+        }
+        if (!S.quiz.a) note.push('这题没填答案，弹幕判不出来，只能手动公布');
+        break;
+      }
+      default:
+        note.push('不认识的类型 ' + kind);
+    }
+    return note;
+  }
+
+  goProgram(step) {
+    const N = this.playlist.length;
+    if (!N) return { ok: false, error: '节目单是空的，先在 config/playlist.json 里排好' };
+    const P = this.state.program;
+    let next = P.index < 0 ? 0 : P.index + step;
+    if (next < 0) next = 0;
+    if (next > N - 1) next = N - 1;
+    return this.gotoProgram(next, next === P.index && P.index >= 0);
+  }
+
+  gotoProgram(index, same) {
+    const N = this.playlist.length;
+    if (!N) return { ok: false, error: '节目单是空的，先在 config/playlist.json 里排好' };
+    const P = this.state.program;
+    const i = Math.max(0, Math.min(N - 1, index | 0));
+    if (same && i === P.index && P.index >= 0) {
+      // 已经到头了没动。往前按到头是「最后一项」，往回到头是「第一项」，别混着报
+      return { ok: true, atEnd: P.index >= N - 1, atStart: P.index <= 0, index: i, title: P.title, kind: '' };
+    }
+    P.index = i;
+    this._syncProgramView();
+    const item = this.playlist[i];
+    const note = this._applyProgram(item);
+    this._imgTickAt = Date.now();
+    this._save();
+    this.touch();
+    return {
+      ok: true,
+      index: i,
+      total: N,
+      title: item.title || '',
+      kind: item.kind || '',
+      note: note.join('；'),
+      atEnd: i >= N - 1,
+      atStart: i <= 0,
+    };
+  }
+
+  /**
+   * 彩排：把节目单从头到尾干跑一遍，只看不演。
+   * 不切场景、不播视频、不改任何状态 —— 检查一下就动了画面，现场最怕这个。
+   * 返回每项的问题和汇总，控制台照着一条条修。
+   */
+  rehearse() {
+    const S = this.state;
+    const items = [];
+    const counts = { ok: 0, warn: 0, bad: 0 };
+    let drawUsed = 0;  // 前面几项已经用掉多少人，按顺序累计算才准
+    let drawRoundsUsed = 0;  // 节目单里第几个抽奖项，用来对轮次编排
+
+    this.playlist.forEach((it, i) => {
+      const kind = String(it.kind || 'standby').toLowerCase();
+      const issues = [];
+      let level = 'ok';
+      const flag = (msg, lv) => {
+        issues.push({ text: msg, level: lv || 'bad' });
+        if (lv === 'warn') { if (level === 'ok') level = 'warn'; }
+        else level = 'bad';
+      };
+
+      switch (kind) {
+        case 'standby':
+        case 'danmaku':
+        case 'board':
+        case 'black':
+          break;  // 这四个不依赖素材，永远能演
+        case 'live': {
+          const st = S.streams || { source: 'bili' };
+          if (st.source === 'device') flag('直播流走摄像头/采集卡，开场前先投一次确认画面和角度', 'warn');
+          else if (st.source === 'url') flag('直播流走自定义拉流地址，开场前先投一次确认链接还活着', 'warn');
+          else if (!this.bili.roomId) flag('直播流选的 B 站直播间还没填房间号');
+          else flag('会走会场这条网线连 B 站，开场前先在这台机器上打开一次直播间确认', 'warn');
+          break;
+        }
+        case 'image': {
+          if (!S.media.images.length) flag('图片目录是空的');
+          break;
+        }
+        case 'mv': {
+          if (!S.media.mv.length) flag('视频目录是空的');
+          break;
+        }
+        case 'music': {
+          if (!S.media.music.length) flag('音乐目录是空的');
+          break;
+        }
+        case 'ppt': {
+          // 只查不动：转图是「打开时」的事，彩排不碰 PowerPoint
+          if (!S.media.ppt.length) flag('PPT 目录是空的，把 pptx 放进 media/ppt');
+          else if (S.ppt.status === 'error' && S.ppt.error) {
+            flag('PPT 转图失败：' + S.ppt.error + '。没装 PowerPoint 就把 PPT 另存成图片，放个同名文件夹进来', 'warn');
+          }
+          break;
+        }
+        case 'draw': {
+          if (!this.participants.length) { flag('抽奖名单是空的'); break; }
+          // 人数以抽奖页为准：排了轮次就按这一轮，没排就按「每轮抽几个」
+          const plan = (S.draw.rounds && S.draw.rounds[S.draw.round + drawRoundsUsed]) || null;
+          drawRoundsUsed += 1;
+          const need = Math.max(1, Math.min(20, Number(plan && plan.people) || S.draw.count || 1));
+          const exclude = !(plan && plan.dedupe === false) && S.draw.excludeWinners !== false;
+          const pool = exclude ? Math.max(0, this.participants.length - this.winners.length - drawUsed) : this.participants.length;
+          drawUsed += need;
+          if (pool < need) flag('到这一项只剩 ' + pool + ' 个人，要抽 ' + need + ' 个');
+          else if (pool - need < 3) flag('抽完只剩 ' + (pool - need) + ' 个，后面再抽可能不够', 'warn');
+          break;
+        }
+        case 'vote': {
+          if (!S.vote.options.length) {
+            if (S.vote.bank && S.vote.bank.length) flag('投票还没选题，题库里有 ' + S.vote.bank.length + ' 套，播到这项会自动按顺序出一套', 'warn');
+            else flag('投票页还没设题目和选项，题库也是空的');
+          }
+          else if (!S.vote.open && S.vote.closed) flag('上一轮投票已经收了，进这一项会自动重开', 'warn');
+          break;
+        }
+        case 'quiz': {
+          if (!S.quiz.bank.length && !S.quiz.q) flag('题库是空的，这一项没题可出');
+          else if (!S.quiz.bank.length && !S.quiz.a) flag('当前这题没写答案，弹幕答对了也判不出来', 'warn');
+          else if (S.quiz.index >= S.quiz.bank.length - 1 && S.quiz.bank.length) flag('题库到最后一题了，后面再排竞猜会没题', 'warn');
+          if (S.quiz.strict && !this.whitelist.people.length && !this.participants.length) {
+            flag('竞猜只认名单，但名单是空的，没人答得上', 'warn');
+          }
+          break;
+        }
+        default:
+          flag('不认识的类型「' + kind + '」');
+      }
+
+      if (!it.title) flag('没写标题，控制台上会显示「第 ' + (i + 1) + ' 项」', 'warn');
+
+      if (level === 'bad') counts.bad += 1;
+      else if (level === 'warn') counts.warn += 1;
+      else counts.ok += 1;
+
+      items.push({
+        i, title: it.title || '第 ' + (i + 1) + ' 项', kind, level, issues,
+      });
+    });
+
+    // 全局几条：这几样不对，节目单再完美也演不成
+    const checks = [];
+    // 注意大屏连接数长在 this.metrics 上，state 里没有这个字段，别拿 S.metrics
+    const clients = (this.metrics && this.metrics.clients) || 0;
+    checks.push({
+      name: '大屏窗口',
+      level: clients > 0 ? 'ok' : 'bad',
+      text: clients > 0
+        ? '已连上 ' + clients + ' 个窗口'
+        : '没有大屏连过来，先在大屏那台机器上打开画面',
+    });
+    const wlTotal = this.whitelist.people.length;
+    checks.push({
+      name: '弹幕名单',
+      level: this.whitelist.mode === 'open' ? 'warn' : (wlTotal ? 'ok' : 'warn'),
+      text: this.whitelist.mode === 'open'
+        ? '现在是「全放行」，谁发都能上墙'
+        : (wlTotal ? wlTotal + ' 人' : '名单是空的，严格模式下一条弹幕都上不了墙'),
+    });
+    const br = this.bridge ? this.bridge.status() : null;
+    if (br && this.bili.roomId) {
+      const live = br.state === 'live';
+      checks.push({
+        name: 'B 站弹幕',
+        level: live ? 'ok' : (br.state === 'connecting' ? 'warn' : 'bad'),
+        text: live ? ('正在收，已收到 ' + br.recv + ' 条')
+          : (br.state === 'idle' ? '没开接收' : ('没连上：' + (br.err || br.state))),
+      });
+    } else if (this.bili.roomId) {
+      checks.push({ name: 'B 站弹幕', level: 'bad', text: '弹幕桥没加载，重启一下服务' });
+    }
+
+    // 投票走弹幕收票的话，桥不在收就是一张票都进不来
+    if (S.vote.options.length && (S.vote.channel === 'danmaku' || S.vote.channel === 'both')) {
+      const liveDm = !!(br && br.state === 'live');
+      checks.push({
+        name: '投票收票',
+        level: liveDm ? 'ok' : 'bad',
+        text: liveDm
+          ? ('靠线上分会场的弹幕收票' + (S.vote.strict ? '，只认名单里的 ' + wlTotal + ' 人' : '，现在谁都能投'))
+          : '投票走弹幕，但弹幕桥没在收，一张票都进不来',
+      });
+      if (S.vote.strict && !wlTotal) {
+        checks.push({ name: '投票名单', level: 'bad', text: '只认白名单但名单是空的，没人投得上票' });
+      }
+    }
+
+    return {
+      ok: true,
+      total: this.playlist.length,
+      counts,
+      items,
+      checks,
+      at: Date.now(),
+    };
+  }
+
+  // ---------- 图片轮播计时（只在图片场景里推进，切走就停表） ----------
+  _startTicker() {
+    const t = setInterval(() => {
+      const S = this.state;
+
+      // 投票到点自动收票。现场有人会忘了按结束，让人一直能投下去，结果就没意义了
+      const V = S.vote;
+      if (V && V.open && V.endsAt && Date.now() >= V.endsAt) {
+        V.open = false;
+        V.closed = true;
+        V.endsAt = 0;
+        V.remain = 0;
+        this._broadcast('vote_closed', { total: V.total || 0 });
+        this.touch();
+      }
+
+      if (!S.image.autoplay || S.scene !== 'image') return;
+      const q = (S.queues && S.queues.image) || [];
+      const n = q.length || S.media.images.length;
+      if (n < 2) return;
+      const gap = Math.max(2, S.image.interval || 8) * 1000;
+      const now = Date.now();
+      if (now - this._imgTickAt < gap) return;
+      this._imgTickAt = now;
+      if (q.length) {
+        // 排过预排列表就按列表轮，放到最后一张绕回第一张（轮播本来就是要转圈的）
+        const at = S.qat.image;
+        const next = at < 0 ? 0 : (at + 1) % q.length;
+        S.qat.image = next;
+        const i = S.media.images.indexOf(q[next]);
+        if (i >= 0) S.image.index = i;
+      } else {
+        S.image.index = (S.image.index + 1) % n;
+      }
+      this.touch();
+    }, 500);
+    if (t.unref) t.unref();
+    this._ticker = t;
+  }
+
+  // ---------- 持久化 ----------
+  _load() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      if (raw && typeof raw === 'object') {
+        // 存档是给人看、也给人改的，里面混进一条空的或格式不对的，不能让服务起不来
+        if (Array.isArray(raw.participants)) {
+          this.participants = raw.participants
+            .filter((p) => p && typeof p === 'object' && typeof p.name === 'string' && p.name.trim())
+            .slice(0, 5000)
+            .map((p) => ({ id: String(p.id || crypto.randomUUID()), name: p.name.trim().slice(0, 12), seat: cleanSeat(p.seat), at: Number(p.at) || Date.now() }));
+        }
+        if (Array.isArray(raw.winners)) {
+          this.winners = raw.winners
+            .filter((w) => w && typeof w === 'object' && typeof w.name === 'string' && w.name.trim())
+            .slice(-2000)
+            .map((w) => ({ name: w.name.slice(0, 12), seat: cleanSeat(w.seat), round: Math.max(1, Number(w.round) || 1), at: Number(w.at) || Date.now(), prize: String(w.prize || '').slice(0, 20) }));
+        }
+        if (Array.isArray(raw.messages)) this.messages = raw.messages.slice(-300);
+        if (typeof raw.msgTotal === 'number') this.msgTotal = Math.max(0, raw.msgTotal | 0);
+        if (raw.settings) {
+          if (typeof raw.settings.musicVolume === 'number') this.state.music.volume = raw.settings.musicVolume;
+          if (typeof raw.settings.danmakuSpeed === 'number') this.state.danmaku.speed = raw.settings.danmakuSpeed;
+          if (typeof raw.settings.overlayDanmaku === 'boolean') this.state.overlay.danmaku = raw.settings.overlayDanmaku;
+          const hl = raw.settings.danmakuHl;
+          if (hl && typeof hl === 'object') {
+            if (typeof hl.on === 'boolean') this.state.danmaku.hl.on = hl.on;
+            if (Array.isArray(hl.words)) this.state.danmaku.hl.words = this._cleanHlWords(hl.words);
+          }
+        }
+        if (raw.vote && typeof raw.vote === 'object') {
+          const keep = this.state.vote;
+          Object.assign(keep, raw.vote);
+          // 老存档里没有这几个字段，Object.assign 不会动它们；有的话也得挑一挑
+          if (keep.channel !== 'danmaku' && keep.channel !== 'web' && keep.channel !== 'both') keep.channel = 'danmaku';
+          keep.strict = keep.strict !== false;
+          if (typeof keep.openedAt !== 'number') keep.openedAt = 0;
+          if (!keep.dm || typeof keep.dm !== 'object') keep.dm = { accepted: 0, dup: 0, outsider: 0, invalid: 0 };
+          if (!Array.isArray(keep.options)) keep.options = [];
+          // 选项得是一个个对象，计数得是数字：存档里混进一个空的，计票和大屏就跟着报错
+          keep.options = keep.options.filter((o) => o && typeof o === 'object' && typeof o.label === 'string');
+          for (const o of keep.options) {
+            if (!o.id) o.id = 'o' + (keep.options.indexOf(o) + 1);
+            if (typeof o.dCount !== 'number') o.dCount = 0;
+            if (typeof o.wCount !== 'number') o.wCount = 0;
+          }
+          if (!Array.isArray(keep.bank)) keep.bank = [];
+          if (typeof keep.bankAt !== 'number') keep.bankAt = -1;
+          this.voteTokens = this._cleanBallots(raw.voteTokens);
+          this.voteUids = this._cleanBallots(raw.voteUids);
+        }
+        if (Array.isArray(raw.pinned)) {
+          this.state.danmaku.pinned = raw.pinned.slice(-3)
+            .filter((x) => x && typeof x === 'object' && typeof x.text === 'string')
+            .map((x) => ({ id: String(x.id || crypto.randomUUID()), name: String(x.name || '').slice(0, 12), text: x.text.slice(0, 60), at: Number(x.at) || Date.now() }));
+        }
+        if (raw.draw && Array.isArray(raw.draw.lastResults)) {
+          this.state.draw.lastResults = raw.draw.lastResults.slice(-20)
+            .filter((x) => x && typeof x === 'object' && typeof x.name === 'string')
+            .map((x) => ({ name: x.name.slice(0, 12), seat: cleanSeat(x.seat), prize: String(x.prize || '').slice(0, 20) }));
+        }
+        // 存档里的场景名得是认识的，不然大屏一个场景都不亮
+        if (typeof raw.scene === 'string' && SCENES.includes(raw.scene)) this.state.scene = raw.scene;
+        if (raw.streams && typeof raw.streams === 'object') {
+          const t = this.state.streams;
+          if (['bili', 'device', 'url'].includes(raw.streams.source)) t.source = raw.streams.source;
+          t.url = String(raw.streams.url || '').slice(0, 2000);
+          t.deviceId = String(raw.streams.deviceId || '').slice(0, 200);
+          t.deviceLabel = String(raw.streams.deviceLabel || '').slice(0, 120);
+        }
+        if (raw.quiz && typeof raw.quiz === 'object') {
+          const Q = this.state.quiz;
+          if (Array.isArray(raw.quiz.bank)) {
+            Q.bank = raw.quiz.bank.slice(0, 60).map((x) => ({
+              q: String((x && x.q) || '').slice(0, 80),
+              a: String((x && x.a) || '').slice(0, 60),
+            })).filter((x) => x.q);
+          }
+          if (typeof raw.quiz.index === 'number') Q.index = raw.quiz.index | 0;
+          if (typeof raw.quiz.q === 'string') Q.q = raw.quiz.q.slice(0, 80);
+          if (typeof raw.quiz.a === 'string') Q.a = raw.quiz.a.slice(0, 60);
+          Q.strict = raw.quiz.strict !== false;
+          if (Array.isArray(raw.quiz.answers)) {
+            Q.answers = raw.quiz.answers.slice(-60).map((x) => ({
+              q: String((x && x.q) || ''), a: String((x && x.a) || ''),
+              name: String((x && x.name) || ''), seat: String((x && x.seat) || ''),
+              at: Number((x && x.at) || 0),
+            }));
+          }
+          // 重开服务时抢答一律收口：台上正开着题，服务一重启就自己接着抢，
+          // 会把主持人吓一跳，也会让一进来的人抢到半路
+          Q.open = false;
+          Q.winner = null;
+          Q.showAnswer = false;
+          if (!Q.dm || typeof Q.dm !== 'object') Q.dm = { accepted: 0, late: 0, outsider: 0, invalid: 0 };
+        }
+        if (raw.skin && typeof raw.skin === 'object') {
+          if (typeof raw.skin.opacity === 'number') {
+            this.state.skin.opacity = Math.max(0, Math.min(1, raw.skin.opacity));
+          }
+          this._skinOff = raw.skin.off === true;
+          if (typeof raw.skin.current === 'string') this.state.skin.current = raw.skin.current;
+          if (raw.skin.anim === 'breath' || raw.skin.anim === 'petals') this.state.skin.anim = raw.skin.anim;
+          if (raw.skin.view && typeof raw.skin.view === 'object') {
+            const v = raw.skin.view;
+            if (typeof v.scale === 'number') this.state.skin.view.scale = Math.max(0.5, Math.min(1, v.scale));
+            if (typeof v.x === 'number') this.state.skin.view.x = Math.max(-30, Math.min(30, v.x));
+            if (typeof v.y === 'number') this.state.skin.view.y = Math.max(-30, Math.min(30, v.y));
+          }
+        }
+        if (raw.draw && typeof raw.draw.excludeWinners === 'boolean') {
+          this.state.draw.excludeWinners = raw.draw.excludeWinners;
+        }
+        if (raw.draw && typeof raw.draw.count === 'number') {
+          this.state.draw.count = Math.max(1, Math.min(20, raw.draw.count));
+        }
+        if (raw.draw && Array.isArray(raw.draw.rounds)) {
+          this.state.draw.rounds = raw.draw.rounds.slice(0, 40).map((r) => ({
+            people: Math.max(1, Math.min(20, Number(r && r.people) || 1)),
+            prize: String((r && r.prize) || '').slice(0, 20),
+            dedupe: !(r && r.dedupe === false),
+          }));
+        }
+        if (raw.program && typeof raw.program.index === 'number') {
+          this.state.program.index = raw.program.index | 0;
+        }
+        if (raw.image && typeof raw.image === 'object') {
+          if (typeof raw.image.autoplay === 'boolean') this.state.image.autoplay = raw.image.autoplay;
+          if (typeof raw.image.interval === 'number') {
+            this.state.image.interval = Math.max(2, Math.min(120, raw.image.interval | 0));
+          }
+        }
+        if (raw.layers) this._restoreLayers(raw.layers);
+        // 预排列表和 PPT 进度：现场排好的顺序，重启得接着用
+        if (raw.queues && typeof raw.queues === 'object') {
+          for (const k of QUEUE_KINDS) {
+            if (Array.isArray(raw.queues[k])) {
+              this.state.queues[k] = raw.queues[k].map((f) => String(f)).slice(0, 200);
+            }
+          }
+        }
+        if (raw.qat && typeof raw.qat === 'object') {
+          for (const k of QUEUE_KINDS) {
+            const v = Number(raw.qat[k]);
+            if (Number.isFinite(v)) this.state.qat[k] = v | 0;
+          }
+        }
+        if (raw.ppt && typeof raw.ppt === 'object') {
+          if (typeof raw.ppt.deck === 'string' && raw.ppt.deck) this._restorePpt = { deck: raw.ppt.deck, index: raw.ppt.index | 0 };
+        }
+      }
+    } catch (e) { /* 首次运行没有存档，正常 */ }
+    this.recent = this.messages.slice(-60);
+    if (!this.participants.length) this._importRoster();
+    this.state.draw.candidates = this.participants.map((p) => p.name);
+    this.state.draw.last = this.winners.length ? this.winners[this.winners.length - 1].name : null;
+    this.state.draw.round = this.winners.reduce((m, w) => Math.max(m, w.round || 0), 0);
+    this.state.stats.participants = this.participants.length;
+    if (!this.msgTotal) this.msgTotal = this.messages.length;
+    this.state.stats.messages = this.msgTotal;
+    this.state.stats.votes = this.state.vote.options.reduce((s, o) => s + (o.count || 0), 0);
+    this.state.vote.total = this.state.stats.votes;
+  }
+
+  /** 空名单时，从 config/roster.json 导入座次名单 */
+  _importRoster() {
+    try {
+      const f = path.join(this.root, 'config', 'roster.json');
+      const list = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (!Array.isArray(list)) return 0;
+      this.participants = list
+        .filter((x) => x && x.name)
+        .map((x) => ({
+          id: crypto.randomUUID(),
+          name: String(x.name).trim().slice(0, 12),
+          seat: cleanSeat(x.seat),
+          at: Date.now(),
+        }));
+      console.log('[store] 已导入座次名单 ' + this.participants.length + ' 人');
+      return this.participants.length;
+    } catch (e) { return 0; /* 没有名单文件就跳过 */ }
+  }
+
+  // ---------- 弹幕准入策略 ----------
+  _policyFile() { return path.join(this.root, 'config', 'whitelist.json'); }
+  _bannedFile() { return path.join(this.root, 'config', 'banned.txt'); }
+  _emoteFile() { return path.join(this.root, 'config', 'emotes.json'); }
+
+  _loadPolicy() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this._policyFile(), 'utf8'));
+      this.whitelist.mode = raw && raw.mode === 'open' ? 'open' : 'strict';
+      const list = raw && Array.isArray(raw.people) ? raw.people : [];
+      this.whitelist.people = list
+        .filter((x) => x && (x.name || x.uid))
+        .slice(0, 800)
+        .map((x) => ({
+          name: String(x.name || '').trim().slice(0, 16),
+          uid: String(x.uid || '').trim().slice(0, 20),
+          note: String(x.note || '').slice(0, 20),
+        }));
+    } catch (e) {
+      this.whitelist.mode = 'strict';
+      this.whitelist.people = [];
+    }
+    try {
+      this.banned = fs.readFileSync(this._bannedFile(), 'utf8')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((s) => s && !s.startsWith('#'));
+    } catch (e) {
+      this.banned = [];
+    }
+    this._reindexWhitelist();
+    console.log('[store] 白名单 ' + this.whitelist.people.length + ' 人（' + this.whitelist.mode + '），敏感词 ' + this.banned.length + ' 个');
+  }
+
+  /** 票表从存档读回来时过一遍：值不是对象的条目丢掉，键太长的截短 */
+  _cleanBallots(raw) {
+    const out = Object.create(null);
+    if (!raw || typeof raw !== 'object') return out;
+    for (const k of Object.keys(raw).slice(0, 20000)) {
+      const v = raw[k];
+      if (!v || typeof v !== 'object' || typeof v.opt !== 'string') continue;
+      out[String(k).slice(0, 64)] = { opt: v.opt.slice(0, 20), at: Number(v.at) || 0, name: String(v.name || '').slice(0, 12) };
+    }
+    return out;
+  }
+
+  _reindexWhitelist() {
+    this.wlUids = new Set();
+    this.wlNames = new Set();
+    // 弹幕里的昵称进门口就被截到 12 个字，名单这边按同样的长度比，长昵称才对得上
+    for (const p of this.whitelist.people) {
+      if (p.uid) this.wlUids.add(p.uid);
+      if (p.name) this.wlNames.add(String(p.name).trim().slice(0, 12).toLowerCase());
+    }
+  }
+
+  _savePolicy() {
+    try {
+      fs.mkdirSync(path.dirname(this._policyFile()), { recursive: true });
+      const payload = {
+        _readme: 'mode: strict = 名单外一律拦住；open = 全放。uid 优先，name 兜底。',
+        mode: this.whitelist.mode,
+        people: this.whitelist.people,
+      };
+      fs.writeFileSync(this._policyFile(), JSON.stringify(payload, null, 2), 'utf8');
+    } catch (e) { /* 写不进去也不影响运行 */ }
+  }
+
+  _loadEmotes() {
+    this.emotes = {};
+    try {
+      const raw = JSON.parse(fs.readFileSync(this._emoteFile(), 'utf8'));
+      const src = raw && raw.items ? raw.items : raw;
+      if (src && typeof src === 'object') {
+        for (const k in src) {
+          const v = src[k];
+          const file = typeof v === 'string' ? v : (v && v.file);
+          if (!file) continue;
+          const key = String(k).replace(/^\[|\]$/g, '').trim();
+          if (!key) continue;
+          this.emotes[key] = { file: path.basename(file) };
+        }
+      }
+    } catch (e) { this.emotes = {}; }
+    this._emoteKeys = Object.keys(this.emotes).sort((a, b) => b.length - a.length || a.localeCompare(b));
+    console.log('[store] 表情 ' + this._emoteKeys.length + ' 个');
+  }
+
+  /** 给前端用的 key -> url 表 */
+  emoteMap() {
+    const out = Object.create(null);
+    for (const k of this._emoteKeys) {
+      out[k] = '/media/emote/' + encodeURIComponent(this.emotes[k].file);
+    }
+    return out;
+  }
+
+  // ---------- B 站直连配置 ----------
+  /**
+   * 存在 data/bili.json。不放 state.json、不进版本快照，原因有两个：
+   * 一是 cookie 是凭证，二是 state 会推给所有连上 SSE 的客户端（手机墙上的人也能看到）。
+   */
+  _loadBili() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.biliFile, 'utf8'));
+      if (raw && typeof raw === 'object') {
+        this.bili.roomId = String(raw.roomId || '').slice(0, 12);
+        this.bili.cookie = String(raw.cookie || '').slice(0, 4000);
+        this.bili.cookieAt = Number(raw.cookieAt) || 0;
+        this.bili.hostUid = String(raw.hostUid || '').slice(0, 20);
+        this.bili.permAck = raw.permAck === true;
+        this.bili.lastTest = (raw.lastTest && typeof raw.lastTest === 'object') ? raw.lastTest : null;
+      }
+    } catch (e) { /* 第一次跑没有这个文件，正常 */ }
+    if (this.bili.hostUid) this._ensureHost();
+  }
+
+  _saveBili() {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.writeFileSync(this.biliFile, JSON.stringify(this.bili, null, 2), 'utf8');
+      try { fs.chmodSync(this.biliFile, 0o600); } catch (e) { /* Windows 上没效果，无害 */ }
+    } catch (e) { console.error('[store] B站配置保存失败', e.message); }
+  }
+
+  /** 主播自己的 uid 直接进白名单，标成 host，一眼能认出来 */
+  _ensureHost() {
+    const uid = this.bili.hostUid;
+    if (!uid) return;
+    if (this.whitelist.people.some((p) => p.uid === uid && p.note === 'host')) return;
+    this.whitelist.people = this.whitelist.people.filter((p) => !(p.uid === uid && p.note === 'host'));
+    this.whitelist.people.unshift({ name: '主播', uid, note: 'host' });
+    this._reindexWhitelist();
+    this._savePolicy();
+  }
+
+  /** 常驻弹幕桥由 server 注入，store 只负责把状态并进快照、把指令转给它 */
+  attachBridge(bridge) {
+    this.bridge = bridge;
+  }
+
+  /** B 站 cookie 一般能撑一个月，超过 25 天就在现场检查里提醒重登 */
+  _cookieAgeDays() {
+    if (!this.bili.cookie || !this.bili.cookieAt) return 0;
+    return Math.floor((Date.now() - this.bili.cookieAt) / 86400000);
+  }
+
+  /** 给前端看的摘要，cookie 只报长度不报内容 */
+  biliView() {
+    const b = this.bili;
+    const days = this._cookieAgeDays();
+    return {
+      roomId: b.roomId,
+      hasCookie: !!b.cookie,
+      cookieLen: b.cookie.length,
+      cookieAt: b.cookieAt,
+      cookieDays: days,
+      cookieStale: !!(b.cookie && days >= 25),
+      hostUid: b.hostUid,
+      permAck: b.permAck,
+      lastTest: b.lastTest,
+      applied: this.whitelist.people.filter((p) => p.note === '报名').length,
+      step: this._biliStep(),
+      bridge: this.bridge ? this.bridge.status() : null,
+    };
+  }
+
+  /** 向导走到第几步：返回第一个还没做完的步骤（0 房间 1 cookie 2 权限 3 报名 4 全齐） */
+  _biliStep() {
+    const b = this.bili;
+    if (!b.roomId) return 0;
+    if (!b.cookie) return 1;
+    if (!b.permAck) return 2;
+    if (!this.whitelist.people.some((p) => p.note === '报名')) return 3;
+    return 4;
+  }
+
+  /**
+   * 批量导入报名 uid。CSV 或者直接粘贴都行，一行一个。
+   * 带表头（B站uid / 昵称 / 座号）能认，没表头的 "uid,昵称" 和 "昵称,uid" 也认，
+   * 只填 uid、只填昵称都行。分隔符逗号、制表、分号自动嗅探，引号包着的逗号不会拆错。
+   */
+  importUids(text, opt) {
+    const W = this.whitelist;
+    const rows = csv.parse(text);
+    if (!rows.length) return { ok: false, error: '一行都没读到，看看是不是复制漏了' };
+
+    // 整份覆盖时把主播那条留着：没有它，主播自己的弹幕也上不了墙
+    if (opt && opt.replace === true) W.people = W.people.filter((p) => p.note === 'host');
+
+    let start = 0;
+    let map = csv.mapColumns(rows[0]);
+    if (map && (map.uid >= 0 || map.name >= 0)) start = 1;
+    else map = null;
+
+    let added = 0; let dup = 0; let bad = 0;
+    const skipped = [];
+    const sample = [];
+
+    for (let i = start; i < rows.length; i++) {
+      const r = rows[i];
+      let uid = ''; let name = '';
+      if (map) {
+        uid = map.uid >= 0 ? String(r[map.uid] || '').trim() : '';
+        name = map.name >= 0 ? String(r[map.name] || '').trim() : '';
+      } else {
+        const cells = r.filter(Boolean);
+        if (cells.length === 1) {
+          // 只有一列：纯数字就是 uid，否则就是昵称，别丢人
+          if (csv.isUid(cells[0])) uid = cells[0]; else name = cells[0];
+        } else {
+          for (const c of cells) {
+            if (!uid && csv.isUid(c)) uid = c;
+            else if (!name && !/^\d+$/.test(c)) name = c;
+          }
+          // 一列都没认成 uid：可能这表压根没有 uid 列，那第一个非数字就当昵称
+          if (!uid && !name) name = cells[0];
+        }
+      }
+      if (uid && !csv.isUid(uid)) {
+        // 表头说是 uid 列，格子里却填了昵称 —— 多半是这一行两列写反了，换回来
+        if (csv.isUid(name)) { const t = name; name = uid; uid = t; }
+        else { if (!name) name = uid; uid = ''; }
+      }
+      if (!uid && !name) {
+        bad += 1;
+        if (skipped.length < 3) skipped.push(r.filter(Boolean).join(' | ').slice(0, 40));
+        continue;
+      }
+
+      const hit = W.people.find((p) => (uid ? p.uid === uid : p.name === name));
+      if (hit) {
+        // 之前手动加过这个人（没有 uid 或者没标报名），这次补上，
+        // 不然向导第 3 步永远点不亮，看着像没导进去
+        if (uid && !hit.uid) hit.uid = uid;
+        if (hit.note !== '报名') hit.note = '报名';
+        dup += 1;
+        continue;
+      }
+      if (sample.length < 3) sample.push(name || uid);
+      W.people.push({ name: name.slice(0, 16), uid, note: '报名' });
+      added += 1;
+    }
+    // 人太多只留后面的。主播那条永远排在最前面，直接从头截会把它截掉，所以先摘出来再放回去
+    if (W.people.length > 800) {
+      const hosts = W.people.filter((p) => p.note === 'host');
+      W.people = hosts.concat(W.people.filter((p) => p.note !== 'host').slice(-(800 - hosts.length)));
+    }
+    if (added || dup || (opt && opt.replace === true)) {
+      this._reindexWhitelist();
+      this._savePolicy();
+      this.touch();
+    }
+    return { ok: true, added, dup, bad, skipped, sample, total: W.people.length };
+  }
+
+  /** 恢复图层顺序，只认已知的 key，缺的补默认（升版本时顺序不会乱） */
+  _restoreLayers(raw) {
+    if (!Array.isArray(raw)) return;
+    const def = this._default().layers;
+    const known = new Set(def.map((d) => d.key));
+    const out = [];
+    for (const item of raw) {
+      const key = item && item.key;
+      if (!key || !known.has(key) || out.some((o) => o.key === key)) continue;
+      const d = def.find((x) => x.key === key);
+      out.push({
+        key,
+        name: d.name,
+        on: item.on !== false,
+        opacity: typeof item.opacity === 'number' ? Math.max(0, Math.min(1, item.opacity)) : 1,
+      });
+    }
+    for (const d of def) if (!out.some((o) => o.key === d.key)) out.push(d);
+    this.state.layers = out;
+  }
+
+  /** 这条弹幕准不准进墙 */
+  _admit(name, uid, admin, via) {
+    if (admin) return { ok: true, reason: 'admin' };
+    if (via === 'wall') return { ok: true, reason: 'wall' };  // 自家手机页
+    if (this.whitelist.mode === 'open') return { ok: true, reason: 'open' };
+    const u = String(uid || '').trim();
+    if (u && this.wlUids.has(u)) return { ok: true, reason: 'uid' };
+    const n = String(name || '').trim().slice(0, 12).toLowerCase();
+    if (n && this.wlNames.has(n)) return { ok: true, reason: 'name' };
+    return { ok: false, reason: 'whitelist' };
+  }
+
+  /** 单人每秒最多两条 */
+  _rateOk(key) {
+    const now = Date.now();
+    const arr = (this._rate.get(key) || []).filter((t) => now - t < 1000);
+    if (arr.length >= 2) {
+      this._rate.set(key, arr);
+      return false;
+    }
+    arr.push(now);
+    this._rate.set(key, arr);
+    if (this._rate.size > 800) this._rate.clear();
+    return true;
+  }
+
+  _block(reason, name, text) {
+    this.blocked.count += 1;
+    this.blocked.reasons[reason] = (this.blocked.reasons[reason] || 0) + 1;
+    this.blocked.recent.push({
+      name: String(name || '').slice(0, 12),
+      text: String(text || '').slice(0, 24),
+      reason,
+      at: Date.now(),
+    });
+    if (this.blocked.recent.length > 20) this.blocked.recent = this.blocked.recent.slice(-20);
+    // 拦住的时候也要让控制台看到计数，但别每条都推一次
+    if (Date.now() - this._lastBlockTouch > 800) {
+      this._lastBlockTouch = Date.now();
+      this.touch();
+    }
+  }
+
+  _save() {
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      this._saveNow();
+    }, 800);
+  }
+
+  _saveNow() {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const payload = {
+        scene: this.state.scene,
+        participants: this.participants,
+        winners: this.winners,
+        messages: this.messages.slice(-300),
+        msgTotal: this.msgTotal,
+        vote: this.state.vote,
+        voteTokens: this.voteTokens,
+        voteUids: this.voteUids,
+        // 钉在大屏上的弹幕和上一轮抽奖结果：重启后大屏和控制台还得接着显示
+        pinned: this.state.danmaku.pinned.slice(-3),
+        lastResults: (this.state.draw.lastResults || []).slice(-20),
+        settings: {
+          musicVolume: this.state.music.volume,
+          danmakuSpeed: this.state.danmaku.speed,
+          overlayDanmaku: this.state.overlay.danmaku,
+          danmakuHl: { on: this.state.danmaku.hl.on, words: this.state.danmaku.hl.words },
+        },
+        draw: {
+          excludeWinners: this.state.draw.excludeWinners,
+          count: this.state.draw.count,
+          round: this.state.draw.round,
+          rounds: this.state.draw.rounds,
+        },
+        program: { index: this.state.program.index },
+        quiz: {
+          bank: this.state.quiz.bank,
+          index: this.state.quiz.index,
+          q: this.state.quiz.q,
+          a: this.state.quiz.a,
+          strict: this.state.quiz.strict,
+          answers: this.state.quiz.answers.slice(-60),
+        },
+        image: { autoplay: this.state.image.autoplay, interval: this.state.image.interval },
+        // 排好的顺序是现场现排的，重启不能被清掉
+        queues: this.state.queues,
+        qat: this.state.qat,
+        // 直播流选的源和地址，重启接着用
+        streams: {
+          source: this.state.streams.source,
+          url: this.state.streams.url,
+          deviceId: this.state.streams.deviceId,
+          deviceLabel: this.state.streams.deviceLabel,
+        },
+        ppt: { deck: this.state.ppt.deck, index: this.state.ppt.index },
+        skin: {
+          current: this.state.skin.current,
+          opacity: this.state.skin.opacity,
+          anim: this.state.skin.anim,
+          view: this.state.skin.view,
+          off: this._skinOff,
+        },
+        layers: this.state.layers,
+        savedAt: nowIso(),
+      };
+      fs.writeFileSync(this.stateFile + '.tmp', JSON.stringify(payload, null, 2), 'utf8');
+      fs.renameSync(this.stateFile + '.tmp', this.stateFile);
+    } catch (e) {
+      console.error('[store] 保存失败', e.message);
+    }
+  }
+
+  // ---------- 压测口径 ----------
+  /** 每秒进出的弹幕条数，滚动算，给控制台和压测脚本看 */
+  _tickMetrics(inDelta, outDelta) {
+    const m = this.metrics;
+    const now = Date.now();
+    m.in += inDelta; m.out += outDelta;
+    m._nIn += inDelta; m._nOut += outDelta;
+    const dt = now - m._t;
+    if (dt >= 1000) {
+      m.secIn = Math.round((m._nIn * 1000) / dt);
+      m.secOut = Math.round((m._nOut * 1000) / dt);
+      if (m.secIn > m.peakIn) m.peakIn = m.secIn;
+      if (m.secOut > m.peakOut) m.peakOut = m.secOut;
+      m._nIn = 0; m._nOut = 0; m._t = now;
+    }
+  }
+
+  metricsView() {
+    this._tickMetrics(0, 0);
+    const m = this.metrics;
+    return {
+      in: m.in, out: m.out,
+      secIn: m.secIn, secOut: m.secOut,
+      peakIn: m.peakIn, peakOut: m.peakOut,
+      clients: m.clients,
+    };
+  }
+
+  // ---------- 事件 ----------
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  _broadcast(type, payload) {
+    for (const fn of this.listeners) {
+      try { fn(type, payload); } catch (e) { /* 单个客户端出错不影响别人 */ }
+    }
+  }
+
+  /** 合并同一轮内的多次改动，只推一次完整状态 */
+  touch() {
+    if (this._emitPending) return;
+    this._emitPending = true;
+    setImmediate(() => {
+      this._emitPending = false;
+      this.seq += 1;
+      this._broadcast('state', this.snapshot());
+    });
+    this._save();
+  }
+
+  /**
+   * 弹幕很密的时候别每条都推全量状态：半秒合并一次。
+   * 现场一两秒一条，基本每次都立刻刷新；压测时也不会把 SSE 打满。
+   */
+  _touchRateLimited() {
+    const now = Date.now();
+    if (now - (this._lastRateTouch || 0) >= 500) {
+      this._lastRateTouch = now;
+      this.touch();
+      return;
+    }
+    if (this._rateTouchTimer) return;
+    this._rateTouchTimer = setTimeout(() => {
+      this._rateTouchTimer = null;
+      this._lastRateTouch = Date.now();
+      this.touch();
+    }, 500);
+  }
+
+  /** 大屏报上来的摄像头/采集卡清单，控制台拿去列表挑设备 */
+  setStreamDevices(list) {
+    const seen = new Set();
+    this.streamDevices = (Array.isArray(list) ? list : [])
+      .map((d) => ({
+        id: String((d && d.id) || '').slice(0, 200),
+        label: String((d && d.label) || '未命名设备').slice(0, 120),
+      }))
+      .filter((d) => d.id && !seen.has(d.id) && seen.add(d.id))
+      .slice(0, 20);
+  }
+
+  streamDevicesView() { return this.streamDevices.slice(); }
+
+  snapshot() {
+    const s = JSON.parse(JSON.stringify(this.state));
+    s.seq = this.seq;
+    s.winners = this.winners.slice(-40);
+    s.participantNames = this.participants.map((p) => p.name);
+    s.participantList = this.participants.map((p) => ({ name: p.name, seat: p.seat || '' }));
+    s.playback = this.playback;
+    s.metrics = this.metricsView();
+    if (this.perf && Date.now() - this.perf.at < 12000) s.perf = this.perf;
+    s.recent = this.recent.slice(-40);
+    s.policy = {
+      mode: this.whitelist.mode,
+      total: this.whitelist.people.length,
+      bannedCount: this.banned.length,
+      blocked: this.blocked.count,
+      reasons: this.blocked.reasons,
+      blockedRecent: this.blocked.recent.slice(-8),
+      emotes: this._emoteKeys.length,
+    };
+    s.bili = this.biliView();
+    s.serverTime = Date.now();
+    // 剩余毫秒由服务端算好，大屏拿它直接倒，不用去猜两边时钟差
+    if (s.vote) s.vote.remain = s.vote.endsAt ? Math.max(0, s.vote.endsAt - s.serverTime) : 0;
+    // 谁投了哪项，控制台看明细用。uid 不给出去
+    s.voteBallots = Object.keys(this.voteUids)
+      .map((k) => ({ name: this.voteUids[k].name || '', opt: this.voteUids[k].opt, at: this.voteUids[k].at }))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 40);
+    return s;
+  }
+
+  recentDanmaku(limit = 40) {
+    return this.recent.slice(-limit);
+  }
+
+  // ---------- 弹幕 ----------
+  /**
+   * 关键词词表清洗：去空、去重、限长。
+   * 现场是拿逗号空格随手敲的，敲重复了不该算两个词。
+   */
+  _cleanHlWords(list) {
+    const out = [];
+    const seen = new Set();
+    (Array.isArray(list) ? list : []).forEach((w) => {
+      const s = String(w == null ? '' : w).trim().slice(0, 16);
+      if (!s) return;
+      const k = s.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(s);
+    });
+    return out.slice(0, 60);
+  }
+
+  /** 一条弹幕命中了哪些高亮词，最多记四个，够大屏标了 */
+  _hitWords(text) {
+    const h = this.state.danmaku.hl;
+    if (!h || !h.on || !h.words.length) return [];
+    const low = String(text || '').toLowerCase();
+    if (!low) return [];
+    const hit = [];
+    for (const w of h.words) {
+      if (low.includes(w.toLowerCase())) {
+        hit.push(w);
+        if (hit.length >= 4) break;
+      }
+    }
+    return hit;
+  }
+  /**
+   * 弹幕入口。四条线都要过这一关：白名单 → 敏感词 → 限流 → 重复。
+   * @param {string} text 内容
+   * @param {string} name 昵称
+   * @param {string} via  来源：wall(手机页) / ext(外部桥) / local(控制台手动)
+   * @param {object} meta {uid, admin}
+   */
+  pushDanmaku(text, name, via, meta) {
+    meta = meta || {};
+    const source = via || 'wall';
+    const who = String(name || '匿名').replace(/[\r\n\t]/g, ' ').trim().slice(0, 12) || '匿名';
+    const uid = String(meta.uid || '').trim().slice(0, 20);
+    let clean = String(text || '').replace(/[\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return null;
+    this._tickMetrics(1, 0);
+
+    // 投票要在准入之前判：解除名单限制以后，名单外的人弹幕上不了墙，
+    // 但票得算进去。放到准入后面判，那个开关就等于没开
+    if (this.state.vote.open && (source === 'bili' || meta.ballot)) {
+      this.castBallot(clean, who, uid || (meta.ballot ? 'rehearsal:' + who : ''));
+    }
+    // 抢答同理，也要在准入之前判。三个来源都认：直播间、手机页、主持人本机试的
+    if (this.state.quiz.open || this.state.quiz.winner) {
+      this.castQuiz(clean, who, uid, { admin: !!meta.admin, via: source });
+    }
+
+    const adm = this._admit(who, uid, !!meta.admin, source);
+    if (!adm.ok) { this._block(adm.reason, who, clean); return null; }
+
+    if (this.banned.length) {
+      const low = clean.toLowerCase();
+      if (this.banned.some((w) => low.includes(w.toLowerCase()))) {
+        this._block('banned', who, clean);
+        return null;
+      }
+    }
+
+    const key = uid || ('n:' + who);
+    if (!this._rateOk(key)) { this._block('rate', who, clean); return null; }
+
+    const last = this._lastText.get(key);
+    const now = Date.now();
+    if (last && last.text === clean && now - last.at < 3000) {
+      this._block('dup', who, clean);
+      return null;
+    }
+    this._lastText.set(key, { text: clean, at: now });
+    if (this._lastText.size > 800) this._lastText.clear();
+
+    if (clean.length > 40) clean = clean.slice(0, 40) + '…';
+
+    const msg = {
+      id: crypto.randomUUID(),
+      text: clean,
+      name: who,
+      via: source,
+      uid,
+      at: Date.now(),
+    };
+    // 高亮词只做标记，不影响准入：挡不挡在 _admit 那关早就定了
+    const hit = this._hitWords(clean);
+    if (hit.length) { msg.hot = true; msg.hit = hit; }
+    this.messages.push(msg);
+    if (this.messages.length > 300) this.messages = this.messages.slice(-300);
+    this.recent.push(msg);
+    if (this.recent.length > 60) this.recent = this.recent.slice(-60);
+    this.msgTotal += 1;
+    this.state.stats.messages = this.msgTotal;
+    // 暂停上墙：照常记录，只是不推给大屏；恢复后不补发，免得一次涌出来
+    if (!this.state.danmaku.paused) { this._broadcast('danmaku', msg); this._tickMetrics(0, 1); }
+    this._save();
+    // 计数器变了要让控制台知道，不然发完弹幕数字不动，看着像断了
+    this._touchRateLimited();
+    return msg;
+  }
+
+  // ---------- 抽奖 ----------
+  _pool(exclude) {
+    return this.participants.filter((p) => !exclude.includes(p.name));
+  }
+
+  /** 从池子里不放回地抽 n 个人，用系统随机数 */
+  _pickWinners(n, exclude) {
+    const pool = this._pool(exclude).slice();
+    const out = [];
+    const take = Math.min(n, pool.length);
+    for (let i = 0; i < take; i++) {
+      const idx = crypto.randomInt(0, pool.length);
+      out.push(pool.splice(idx, 1)[0]);
+    }
+    return out;
+  }
+
+  _seatOf(name) {
+    const p = this.participants.find((x) => x.name === name);
+    return p ? (p.seat || '') : '';
+  }
+
+  // ---------- 投票 ----------
+  _voteCounts() {
+    const counts = Object.create(null);
+    const bump = (id, kind) => {
+      if (!id) return;
+      const c = counts[id] || (counts[id] = { d: 0, w: 0 });
+      c[kind] += 1;
+    };
+    for (const k in this.voteTokens) bump(this.voteTokens[k], 'w');
+    for (const u in this.voteUids) {
+      const e = this.voteUids[u];
+      if (e) bump(e.opt, 'd');
+    }
+    return counts;
+  }
+
+  _recountVote() {
+    const counts = this._voteCounts();
+    let total = 0;
+    let totalD = 0;
+    let totalW = 0;
+    for (const o of this.state.vote.options) {
+      const c = counts[o.id] || { d: 0, w: 0 };
+      o.dCount = c.d;
+      o.wCount = c.w;
+      o.count = c.d + c.w;
+      total += o.count;
+      totalD += c.d;
+      totalW += c.w;
+    }
+    this.state.vote.total = total;
+    this.state.vote.totalD = totalD;
+    this.state.vote.totalW = totalW;
+    this.state.stats.votes = total;
+  }
+
+  // ---------- 弹幕投票 ----------
+  /** 在不在白名单里。uid 优先，昵称兜底 */
+  _rosterOk(uid, name) {
+    const u = String(uid || '').trim();
+    if (u && this.wlUids.has(u)) return true;
+    const n = String(name || '').trim().slice(0, 12).toLowerCase();
+    return !!(n && this.wlNames.has(n));
+  }
+
+  /**
+   * 这条弹幕是在投哪一项？认不出返回 null。
+   * 认三种写法：单数字（1..N）、单字母（A..H）、选项原文。
+   */
+  _parseBallot(text) {
+    const opts = this.state.vote.options || [];
+    if (!opts.length) return null;
+    let s = String(text || '').trim();
+    if (!s) return null;
+    // 去掉常扔在前面的记号：「#1」「第1」「1、」「1.」「1!」
+    s = s.replace(/^[#＃\s]+/, '').replace(/^第\s*/, '');
+    s = s.replace(/[、.。,，!！~～\s]+$/, '');
+    if (!s) return null;
+
+    let m = /^(\d{1,2})$/.exec(s);
+    if (m) {
+      const i = parseInt(m[1], 10) - 1;
+      return i >= 0 && i < opts.length ? opts[i].id : null;
+    }
+    m = /^([A-Za-z])$/.exec(s);
+    if (m) {
+      const i = m[1].toUpperCase().charCodeAt(0) - 65;
+      return i >= 0 && i < opts.length ? opts[i].id : null;
+    }
+    // 选项原文。允许带点前后缀（「投起风了」「起风了！」），但别长太多，
+    // 不然「我刚才想起风了这句话真好听」也会被算成一票
+    const flat = s.replace(/\s+/g, '').toLowerCase();
+    let best = null;
+    let bestLen = 0;
+    for (const o of opts) {
+      const lab = String(o.label || '').replace(/\s+/g, '').toLowerCase();
+      if (!lab || lab.length < 2) continue;
+      if (flat.length > lab.length + 6) continue;
+      if (flat.includes(lab) && lab.length > bestLen) { best = o.id; bestLen = lab.length; }
+    }
+    return best;
+  }
+
+  /**
+   * 弹幕投一票。这条要在准入之前判：
+   * 解除名单限制以后，名单外的人弹幕上不了墙，但票得算进去，
+   * 放在准入后面判就等于开关失效。
+   */
+  castBallot(text, name, uid) {
+    const V = this.state.vote;
+    if (!V.open) return { took: false, why: 'closed' };
+    if (V.channel !== 'danmaku' && V.channel !== 'both') return { took: false, why: 'off' };
+    const opt = this._parseBallot(text);
+    if (!opt) {
+      V.dm.invalid += 1;
+      return { took: false, why: 'invalid' };
+    }
+    if (V.strict && !this._rosterOk(uid, name)) {
+      V.dm.outsider += 1;
+      this._voteTouch();
+      return { took: false, why: 'outsider' };
+    }
+    const u = String(uid || '').trim();
+    const key = u || ('n:' + String(name || '').trim().toLowerCase());
+    // 一人一票，认第一条。后面改票的不算——不然最后十秒有人刷屏改票
+    if (this.voteUids[key]) {
+      V.dm.dup += 1;
+      return { took: false, why: 'dup' };
+    }
+    this.voteUids[key] = { opt, at: Date.now(), name: String(name || '').slice(0, 12) };
+    V.dm.accepted += 1;
+    this._recountVote();
+    this._save();
+    this._voteTouch();
+    return { took: true, why: 'ok', opt };
+  }
+
+  /** 投票这边动作频繁，别每条都推一次快照，半秒一次够了 */
+  _voteTouch() {
+    if (Date.now() - (this._lastVoteTouch || 0) < 500) return;
+    this._lastVoteTouch = Date.now();
+    this.touch();
+  }
+
+  // ---------- 弹幕竞猜 ----------
+  /**
+   * 答案归一化：全角转半角、去空白、去标点、转小写。
+   * 现场发弹幕什么花样都有，「答案是风起时！」「风起时。」都得认。
+   */
+  _normQuiz(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+      .replace(/[\s\u3000]+/g, '')
+      .replace(/[，。！？、,.!?~～…:：;；'"“”‘’（）()\[\]【】<>《》「」『』\-—_\/\\|·*#@]/g, '')
+      .toLowerCase();
+  }
+
+  /** 一题可以写几个都算对的答案，用 | / 、 逗号隔开 */
+  _quizKeys(a) {
+    return String(a || '').split(/[|｜\/、,，;；]+/)
+      .map((x) => this._normQuiz(x))
+      .filter(Boolean);
+  }
+
+  /** 这条弹幕答对了吗？返回命中的那个答案，没有就 null */
+  _quizHit(text) {
+    const keys = this._quizKeys(this.state.quiz.a);
+    if (!keys.length) return null;
+    const t = this._normQuiz(text);
+    if (!t) return null;
+    let best = null;
+    for (const k of keys) {
+      // 一两个字太容易撞上日常聊天，要求整条就是它
+      if (k.length <= 2) {
+        if (t === k && (!best || k.length > best.length)) best = k;
+        continue;
+      }
+      // 长答案允许带前后缀（「是不是风起时」「风起时！！」），但别整句套娃
+      if (t.length <= k.length + 6 && t.includes(k) && (!best || k.length > best.length)) best = k;
+    }
+    return best;
+  }
+
+  /** 现场名单里有没有这个人。手机页扫码进来的人就在这儿 */
+  _wallRosterOk(name) {
+    const n = String(name || '').trim();
+    return !!n && this.participants.some((p) => p.name === n);
+  }
+
+  /**
+   * 一条弹幕来抢答。跟投票一样要在准入之前判：
+   * 名单外的人弹幕上不了墙，但答对没答对得先算清楚，主持人那边才看得出账。
+   * 第一个人答对就锁题，后面再喊的记 late，不改结果。
+   * meta: { admin 主持人本机发的, via 来源 }
+   */
+  castQuiz(text, name, uid, meta) {
+    meta = meta || {};
+    const Q = this.state.quiz;
+    // 锁题之后还要接着判：不是要改结果，是想知道还有几个人也答对了，
+    // 主持人复盘时看得见「这题不难，三个人同时喊」
+    if (!Q.open && !Q.winner) return { took: false, why: 'closed' };
+    if (!this._quizHit(text)) {
+      if (Q.open) Q.dm.invalid += 1;
+      return { took: false, why: 'invalid' };
+    }
+    // 主持人自己发的永远算。手机页扫码进来的人按现场名单认，
+    // 直播间的人按 uid / 昵称对白名单 —— 两条路都认，才不会出现「怎么喊都不对」
+    if (Q.strict && !meta.admin) {
+      const ok = meta.via === 'wall'
+        ? (this._wallRosterOk(name) || this._rosterOk(uid, name))
+        : this._rosterOk(uid, name);
+      if (!ok) {
+        if (Q.open) Q.dm.outsider += 1;
+        return { took: false, why: 'outsider' };
+      }
+    }
+    if (Q.winner) {
+      Q.dm.late += 1;
+      return { took: false, why: 'late' };
+    }
+    const who = String(name || '匿名').slice(0, 12) || '匿名';
+    const seat = this._seatOf(who);
+    Q.winner = { name: who, seat, text: String(text || '').slice(0, 40), at: Date.now() };
+    Q.answers.push({ q: Q.q, a: Q.a, name: who, seat, at: Q.winner.at });
+    if (Q.answers.length > 60) Q.answers = Q.answers.slice(-60);
+    Q.open = false;      // 第一人答对就收口，第二个再喊也不算
+    Q.dm.accepted += 1;
+    Q.total += 1;
+    this._save();
+    this.touch();
+    return { took: true, why: 'ok', winner: Q.winner };
+  }
+
+  /** 出题：把第 i 题亮到屏上，同时开始收弹幕。i 传 null 就是重开当前这题 */
+  _quizStart(i) {
+    const Q = this.state.quiz;
+    const n = Q.bank.length;
+    if (i != null) {
+      if (i < 0 || i >= n) return { ok: false, error: n ? '题库没有第 ' + (i + 1) + ' 题' : '题库是空的，先在竞猜页录题' };
+      Q.index = i;
+      Q.q = Q.bank[i].q;
+      Q.a = Q.bank[i].a;
+    }
+    if (!Q.q) return { ok: false, error: '还没有题目，先填一题' };
+    Q.open = true;
+    Q.showAnswer = false;
+    Q.startedAt = Date.now();
+    Q.winner = null;
+    Q.dm = { accepted: 0, late: 0, outsider: 0, invalid: 0 };
+    this.state.scene = 'quiz';
+    this._save();
+    this.touch();
+    return { ok: true, index: Q.index, q: Q.q };
+  }
+
+  // ---------- 指令入口 ----------
+  /** 返回 {ok:true} 或 {ok:false, error:'...'} */
+  command(cmd, args) {
+    args = args || {};
+    const S = this.state;
+    // 媒体目录随时可能被拖进新文件：这个指令要用到的那个目录还是空的，就先扫一眼
+    const MEDIA_OF_CMD = { image: 'images', mv: 'mv', music: 'music', ppt: 'ppt' };
+    if (MEDIA_OF_CMD[cmd] && !(S.media[MEDIA_OF_CMD[cmd]] || []).length) this.refreshMedia();
+    switch (cmd) {
+      // 场景
+      case 'set_scene': {
+        const allowed = ['standby', 'danmaku', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'live'];
+        if (!allowed.includes(args.scene)) return { ok: false, error: '未知场景' };
+        // 没东西可播就没得投，与其切过去一片黑，不如直接说清楚
+        if (args.scene === 'live') {
+          const st = this.state.streams;
+          if (st.source === 'bili' && !this.bili.roomId) return { ok: false, error: '直播流选的是 B 站直播间，先在弹幕页填房间号' };
+          if (st.source === 'url' && !st.url) return { ok: false, error: '直播流选的是自定义链接，先填拉流地址' };
+        }
+        S.scene = args.scene;
+        this._imgTickAt = Date.now();
+        if (args.scene === 'music') {
+          if (!S.music.file) this.refreshMedia();
+          S.music.playing = !!S.music.file;
+        }
+        if (args.scene !== 'mv') S.mv.playing = false;
+        this.touch();
+        return { ok: true };
+      }
+      case 'panic': {
+        S.scene = args.mode === 'black' ? 'black' : 'standby';
+        S.mv.playing = false;
+        S.music.playing = false;
+        this.touch();
+        return { ok: true };
+      }
+      case 'toggle_danmaku': {
+        S.overlay.danmaku = !!args.on;
+        this._save();
+        this.touch();
+        return { ok: true };
+      }
+      // 图片
+      case 'image': {
+        const list = S.media.images;
+        if (!list.length) return { ok: false, error: '图片目录还是空的' };
+        if (args.action === 'next') { S.image.index = (S.image.index + 1) % list.length; S.scene = 'image'; }
+        else if (args.action === 'prev') { S.image.index = (S.image.index - 1 + list.length) % list.length; S.scene = 'image'; }
+        else if (args.action === 'index') {
+          S.image.index = Math.max(0, Math.min(list.length - 1, args.index | 0));
+          S.scene = 'image';
+        }
+        else if (args.action === 'autoplay') { S.image.autoplay = !!args.on; this._imgTickAt = Date.now(); }
+        else if (args.action === 'interval') S.image.interval = Math.max(2, Math.min(120, args.value | 0));
+        this.touch();
+        return { ok: true };
+      }
+      // 视频
+      case 'mv': {
+        const list = S.media.mv;
+        if (args.action === 'load') {
+          if (!list.includes(args.file)) return { ok: false, error: '没有这个视频' };
+          S.mv.file = args.file; S.mv.playing = false; S.mv.seekTo = 0;
+          S.scene = 'mv';
+        } else if (args.action === 'play') {
+          if (!S.mv.file) return { ok: false, error: '先选一个视频' };
+          S.mv.playing = true; S.scene = 'mv';
+        } else if (args.action === 'pause') {
+          S.mv.playing = false;
+        } else if (args.action === 'stop') {
+          S.mv.playing = false; S.mv.seekTo = 0;
+        } else if (args.action === 'seek') {
+          S.mv.seekTo = Math.max(0, Number(args.position) || 0);
+        } else if (args.action === 'next') {
+          if (!list.length) return { ok: false, error: '视频目录还是空的' };
+          const i = list.indexOf(S.mv.file);
+          S.mv.file = list[(i + 1 + list.length) % list.length];
+          S.mv.playing = true; S.mv.seekTo = 0; S.scene = 'mv';
+        } else return { ok: false, error: '未知视频指令' };
+        this.touch();
+        return { ok: true };
+      }
+      // 音乐
+      case 'music': {
+        const list = S.media.music;
+        if (args.action === 'load') {
+          if (!list.includes(args.file)) return { ok: false, error: '没有这首曲子' };
+          S.music.file = args.file; S.music.playing = true; S.scene = 'music';
+        } else if (args.action === 'play') {
+          if (!S.music.file && list.length) S.music.file = list[0];
+          if (!S.music.file) return { ok: false, error: '音乐目录还是空的' };
+          S.music.playing = true;
+        } else if (args.action === 'pause') {
+          S.music.playing = false;
+        } else if (args.action === 'next' || args.action === 'prev') {
+          if (!list.length) return { ok: false, error: '音乐目录还是空的' };
+          const d = args.action === 'next' ? 1 : -1;
+          // 当前这首不在清单里（刚被删了）：下一首从头放，上一首从尾放。直接拿 -1 去算会跳到倒数第二首
+          const found = list.indexOf(S.music.file);
+          const i = found >= 0 ? found : (d > 0 ? -1 : 0);
+          S.music.file = list[(i + d + list.length) % list.length];
+          S.music.playing = true;
+        } else if (args.action === 'seek') {
+          // 拖进度条。位置不是数字就当没拖
+          const pos = Number(args.position);
+          if (Number.isFinite(pos) && pos >= 0) S.music.seekTo = pos;
+        } else if (args.action === 'volume') {
+          S.music.volume = clamp01(args.value, S.music.volume);
+        } else return { ok: false, error: '未知音乐指令' };
+        this._save();
+        this.touch();
+        return { ok: true };
+      }
+      // PPT：打开 / 翻页
+      case 'ppt': {
+        const P = S.ppt;
+        if (args.action === 'load') {
+          const r = this._openDeck(args.file, 0);
+          if (!r.ok) return r;
+          S.scene = 'ppt';
+          this.touch();
+          return r;
+        } else if (args.action === 'next') {
+          return this._pptStep(1);
+        } else if (args.action === 'prev') {
+          return this._pptStep(-1);
+        } else if (args.action === 'index') {
+          if (!P.total) return { ok: false, error: '还没打开 PPT' };
+          P.index = Math.max(0, Math.min(P.total - 1, Number(args.index) || 0));
+          S.scene = 'ppt';
+        } else if (args.action === 'rebuild') {
+          // 手改过 PPT 但时间戳没变、或者上次导出是坏的，用这个强制重导
+          if (!P.deck) return { ok: false, error: '先选一个 PPT' };
+          if (P.deck.endsWith('/')) return { ok: false, error: '图片文件夹不用转，直接换张图就行' };
+          const at = P.index;
+          try { fs.rmSync(pptconv.cacheDirOf(this.mediaRoot, P.deck), { recursive: true, force: true }); } catch (e) {}
+          const r = this._openDeck(P.deck, at);
+          if (!r.ok) return r;
+          S.scene = 'ppt';
+          this.touch();
+          return r;
+        } else return { ok: false, error: '未知 PPT 指令' };
+        this._save();
+        this.touch();
+        return { ok: true };
+      }
+      // 预排播放列表
+      case 'queue': {
+        const kind = String(args.kind || '');
+        if (!QUEUE_KINDS.includes(kind)) return { ok: false, error: '这个模块没有预排列表' };
+        const q = S.queues[kind] || (S.queues[kind] = []);
+        const list = S.media[MEDIA_OF_QUEUE[kind]] || [];
+        if (args.action === 'add') {
+          const f = this._findFile(list, args.file);
+          if (!f) return { ok: false, error: '清单里没有这个文件' };
+          if (q.includes(f)) return { ok: false, error: '这一项已经在列表里了' };
+          q.push(f);
+        } else if (args.action === 'del') {
+          const i = Number(args.index);
+          if (!(i >= 0 && i < q.length)) return { ok: false, error: '没有这一项' };
+          q.splice(i, 1);
+          if (S.qat[kind] >= i) S.qat[kind] = Math.max(-1, S.qat[kind] - 1);
+        } else if (args.action === 'clear') {
+          S.queues[kind] = [];
+          S.qat[kind] = -1;
+        } else if (args.action === 'move') {
+          const i = Number(args.index);
+          const j = args.dir === 'up' ? i - 1 : i + 1;
+          if (!(i >= 0 && i < q.length) || !(j >= 0 && j < q.length)) return { ok: false, error: '到头了' };
+          const t = q[i]; q[i] = q[j]; q[j] = t;
+          const at = S.qat[kind];
+          if (at === i) S.qat[kind] = j;
+          else if (at === j) S.qat[kind] = i;
+        } else if (args.action === 'next') {
+          return this._queueStep(kind, 1);
+        } else if (args.action === 'prev') {
+          return this._queueStep(kind, -1);
+        } else if (args.action === 'jump') {
+          const i = Number(args.index);
+          if (!(i >= 0 && i < q.length)) return { ok: false, error: '没有这一项' };
+          const r = this._playFile(kind, q[i]);
+          if (!r || r.ok === false) return r || { ok: false, error: '这一项播不了' };
+          S.qat[kind] = i;
+        } else if (args.action === 'set') {
+          const seen = new Set();
+          S.queues[kind] = (Array.isArray(args.list) ? args.list : [])
+            .map((f) => this._findFile(list, f))
+            .filter((f) => f && !seen.has(f) && seen.add(f));
+          S.qat[kind] = -1;
+        } else return { ok: false, error: '未知预排指令' };
+        this._save();
+        this.touch();
+        return { ok: true, total: S.queues[kind].length, at: S.qat[kind] };
+      }
+      case 'danmaku_ctl': {
+        if (args.action === 'pause') S.danmaku.paused = !!args.on;
+        else if (args.action === 'speed') S.danmaku.speed = Math.max(4, Math.min(20, args.value | 0));
+        else if (args.action === 'clear') {
+          // 清屏不只是把屏上飞的擦掉：累计条数也一起归零。
+          // 否则面板上还挂着上一段的数字，现场看着像没清干净。
+          this.recent = [];
+          this.messages = [];
+          this.msgTotal = 0;
+          S.stats.messages = 0;
+          this.metrics = {
+            in: 0, out: 0, secIn: 0, secOut: 0, peakIn: 0, peakOut: 0,
+            _t: Date.now(), _nIn: 0, _nOut: 0, clients: this.metrics.clients,
+          };
+          this._broadcast('clear', {});
+        } else if (args.action === 'reload') {
+          this._loadPolicy();
+          this._loadEmotes();
+        } else if (args.action === 'clear_blocked') {
+          this.blocked = { count: 0, reasons: Object.create(null), recent: [] };
+        } else if (args.action === 'hl') {
+          // 不传 words 就只动开关；传了就是整份替换（前端每次都把整行发过来）
+          const H = S.danmaku.hl;
+          if (args.words !== undefined) H.words = this._cleanHlWords(args.words);
+          if (args.on !== undefined) H.on = !!args.on;
+        } else if (args.action === 'pin') {
+          // 精选是开关式的：再点同一条就摘下来，主持人不用专门找取消按钮
+          const id = String(args.id || '');
+          const P = S.danmaku.pinned;
+          const at = P.findIndex((x) => x.id === id);
+          if (at >= 0) {
+            P.splice(at, 1);
+            this._save();
+            this.touch();
+            return { ok: true, pinned: P.length, removed: true };
+          }
+          const m = this.messages.find((x) => x.id === id) || this.recent.find((x) => x.id === id);
+          if (!m) return { ok: false, error: '这条翻过去了，从最近弹幕里挑一条' };
+          P.push({ id: m.id, name: m.name, text: m.text, at: m.at });
+          while (P.length > 3) P.shift();
+          this._save();
+          this.touch();
+          return { ok: true, pinned: P.length, text: m.text };
+        } else if (args.action === 'unpin') {
+          S.danmaku.pinned = [];
+        } else if (args.action === 'reset_metrics') {
+          // 压测/实测前把计数器归零，省得跟上一轮的累计值混在一起
+          this.metrics = {
+            in: 0, out: 0, secIn: 0, secOut: 0, peakIn: 0, peakOut: 0,
+            _t: Date.now(), _nIn: 0, _nOut: 0, clients: this.metrics.clients,
+          };
+        } else return { ok: false, error: '未知弹幕指令' };
+        this._save();
+        this.touch();
+        return { ok: true };
+      }
+      // 弹幕白名单
+      case 'whitelist': {
+        const W = this.whitelist;
+        if (args.action === 'add') {
+          const name = String(args.name || '').trim().slice(0, 16);
+          const uid = String(args.uid || '').trim().slice(0, 20);
+          if (!name && !uid) return { ok: false, error: '名字和 uid 至少填一个' };
+          const dup = W.people.find((p) => (uid && p.uid === uid) || (!uid && name && p.name === name));
+          if (dup) return { ok: false, error: '名单里已经有了' };
+          W.people.push({ name, uid, note: String(args.note || '').slice(0, 20) });
+          // 人太多只留后面的。主播那条永远排在最前面，直接从头截会把它截掉，所以先摘出来再放回去
+    if (W.people.length > 800) {
+      const hosts = W.people.filter((p) => p.note === 'host');
+      W.people = hosts.concat(W.people.filter((p) => p.note !== 'host').slice(-(800 - hosts.length)));
+    }
+        } else if (args.action === 'remove') {
+          const uid = String(args.uid || '').trim();
+          const name = String(args.name || '').trim();
+          if (!uid && !name) return { ok: false, error: '要删谁？' };
+          const before = W.people.length;
+          W.people = W.people.filter((p) => (uid ? p.uid !== uid : p.name !== name));
+          if (W.people.length === before) return { ok: false, error: '名单里没这个人' };
+        } else if (args.action === 'clear') {
+          W.people = [];
+        } else if (args.action === 'mode') {
+          W.mode = args.mode === 'open' ? 'open' : 'strict';
+        } else if (args.action === 'reload') {
+          this._loadPolicy();
+        } else if (args.action === 'import_text') {
+          // 「谁能上墙」这张卡也能整份 CSV 导进来，和报名向导走同一套解析
+          const r = this.importUids(args.text, { replace: args.replace === true });
+          if (!r.ok) return r;
+          return { ...r, mode: W.mode };
+        } else return { ok: false, error: '未知白名单指令' };
+        this._reindexWhitelist();
+        this._savePolicy();
+        this.touch();
+        return { ok: true, mode: W.mode, total: W.people.length };
+      }
+      // 抽奖
+      case 'draw': {
+        const D = S.draw;
+        if (args.action === 'add') {
+          const name = String(args.name || '').trim().slice(0, 12);
+          const seat = cleanSeat(args.seat);
+          if (!name) return { ok: false, error: '名字是空的' };
+          const exist = this.participants.find((p) => p.name === name);
+          if (exist) {
+            if (seat) exist.seat = seat;
+          } else {
+            this.participants.push({ id: crypto.randomUUID(), name, seat, at: Date.now() });
+          }
+          S.stats.participants = this.participants.length;
+        } else if (args.action === 'remove') {
+          this.participants = this.participants.filter((p) => p.name !== args.name);
+          S.stats.participants = this.participants.length;
+        } else if (args.action === 'update') {
+          // 现场改人名和座号：写完座位表发现打错字，不用去动 JSON
+          const p = this.participants.find((x) => x.name === args.name);
+          if (!p) return { ok: false, error: '名单里没这个人，可能刚被移掉了' };
+          const nn = String(args.newName == null ? p.name : args.newName).trim().slice(0, 12);
+          if (!nn) return { ok: false, error: '名字不能空着' };
+          if (nn !== p.name && this.participants.some((x) => x !== p && x.name === nn)) {
+            return { ok: false, error: '名单里已经有一个「' + nn + '」了' };
+          }
+          if (nn !== p.name) {
+            // 已经中过奖的记录跟着改名，不然同一个人在两处叫不同名字
+            this.winners.forEach((w) => { if (w.name === p.name) w.name = nn; });
+            p.name = nn;
+          }
+          if (args.seat != null) p.seat = cleanSeat(args.seat);
+          D.candidates = this.participants.map((x) => x.name);
+          this._save();
+          this.touch();
+          return { ok: true, name: p.name, seat: p.seat };
+        } else if (args.action === 'import_text') {
+          // 批量导入一份名单（粘贴或 CSV 文件）；replace=true 时整份覆盖，否则合并
+          const rows = csv.parse(args.text);
+          if (!rows.length) return { ok: false, error: '一行都没读到，看看是不是复制漏了' };
+
+          let start = 0;
+          let map = csv.mapColumns(rows[0]);
+          if (map && (map.name >= 0 || map.seat >= 0)) start = 1;
+          else map = null;
+
+          const parsed = [];
+          const skipped = [];
+          let bad = 0;
+          for (let i = start; i < rows.length; i++) {
+            const r = rows[i];
+            let name = ''; let seat = '';
+            if (map) {
+              name = map.name >= 0 ? String(r[map.name] || '').trim() : '';
+              seat = map.seat >= 0 ? String(r[map.seat] || '').trim() : '';
+              // 表头认了列但内容是空的，比如有人把座号那列留白，就当没有
+              if (!name && map.name < 0) name = r.find((c) => c && !csv.isSeat(c)) || '';
+            } else {
+              const cells = r.filter(Boolean);
+              if (cells.length === 1) {
+                // 只有一列一律当名字：宁可名字怪一点，也不要把人漏掉
+                name = cells[0];
+              } else {
+                for (const c of cells) {
+                  // 纯数字或者"12桌"这种当座号，其余第一个当名字
+                  if (!seat && csv.isSeat(c)) seat = c;
+                  else if (!name) name = c;
+                }
+              }
+            }
+            if (!name) {
+              bad += 1;
+              if (skipped.length < 3) skipped.push(r.filter(Boolean).join(' | ').slice(0, 40));
+              continue;
+            }
+            parsed.push({ name: name.slice(0, 12), seat: cleanSeat(seat) });
+          }
+          if (!parsed.length) return { ok: false, error: '没认出任何一行' };
+          if (args.replace === true) this.participants = [];
+          let added = 0; let dup = 0;
+          for (const item of parsed) {
+            const exist = this.participants.find((x) => x.name === item.name);
+            if (exist) { if (item.seat) exist.seat = item.seat; dup += 1; continue; }
+            this.participants.push({ id: crypto.randomUUID(), name: item.name, seat: item.seat, at: Date.now() });
+            added += 1;
+          }
+          S.stats.participants = this.participants.length;
+          D.candidates = this.participants.map((x) => x.name);
+          this._save();
+          this.touch();
+          return {
+            ok: true, added, dup, bad, skipped, total: this.participants.length,
+            sample: parsed.slice(0, 3).map((p) => p.name + (p.seat ? ' · ' + p.seat : '')),
+          };
+        } else if (args.action === 'clear') {
+          this.participants = [];
+          this.winners = [];
+          D.last = null;
+          D.lastResults = [];
+          D.round = 0;
+          // 正在滚动的那一轮作废：不然名单都清空了，两秒后它还把人写回中奖名单
+          this._drawSeq = (this._drawSeq || 0) + 1;
+          D.rolling = false;
+          S.stats.participants = 0;
+        } else if (args.action === 'exclude') {
+          D.excludeWinners = !!args.on;
+        } else if (args.action === 'import') {
+          const n = this._importRoster();
+          S.stats.participants = this.participants.length;
+          if (!n) return { ok: false, error: 'config/roster.json 里没有名单，发布版自带大喵家族范例，被清空了就填回去' };
+          return { ok: true, count: n };
+        } else if (args.action === 'count') {
+          D.count = Math.max(1, Math.min(20, args.value | 0));
+        } else if (args.action === 'start') {
+          // 上一轮还没落定就别开新的：否则连点两下会把同一个人抽中两次。
+          // 十万毫秒是兜底，万一定时器没回来，别把抽奖永久锁死。
+          if (D.rolling && Date.now() - (D.rollStart || 0) < 10000) {
+            return { ok: false, error: '正在抽，等这一轮落定' };
+          }
+          D.rollStart = Date.now();
+          // 排了轮次就按轮次走，没排就还用上面那两个手动的开关
+          const plan = D.rounds.length ? D.rounds[D.round] : null;
+          if (D.rounds.length && !plan) {
+            return { ok: false, error: '排好的 ' + D.rounds.length + ' 轮都走完了' };
+          }
+          const dedupe = plan ? plan.dedupe : D.excludeWinners;
+          const exclude = dedupe ? this.winners.map((w) => w.name) : [];
+          const n = Math.max(1, Math.min(20, plan ? plan.people : (D.count || 1)));
+          const prize = plan ? plan.prize : '';
+          const picked = this._pickWinners(n, exclude);
+          if (!picked.length) return { ok: false, error: '名单是空的，或者已经全中过奖了' };
+          D.rolling = true;
+          D.round = (D.round || 0) + 1;
+          D.prize = prize;
+          const round = D.round;
+          const seq = (this._drawSeq = (this._drawSeq || 0) + 1);
+          S.scene = 'draw';
+          this.touch();
+          // 动画时长由前端控制，这里到点把结果一次性发出去。
+          // 中途名单被清空的话序号就对不上，这一轮直接作废
+          setTimeout(() => {
+            if (seq !== this._drawSeq) return;
+            D.rolling = false;
+            const list = picked.map((p) => ({ name: p.name, seat: p.seat || '', prize }));
+            list.forEach((w) => this.winners.push({ name: w.name, seat: w.seat, prize, at: Date.now(), round }));
+            D.lastResults = list;
+            D.last = list.map((w) => w.name).join('、');
+            this._broadcast('draw_result', { winners: list, round, prize });
+            this.touch();
+          }, D.rollMs || 2600);
+        } else if (args.action === 'rounds') {
+          // 整份替换轮次编排：控制台改完一次发过来，不走增删单条留着错位
+          if (!Array.isArray(args.list)) return { ok: false, error: '轮次要给成数组' };
+          const rows = args.list.slice(0, 40).map((r) => ({
+            people: Math.max(1, Math.min(20, Number(r && r.people) || 1)),
+            prize: String((r && r.prize) || '').slice(0, 20),
+            dedupe: !(r && r.dedupe === false),
+          }));
+          D.rounds = rows;
+          this._save();
+          this.touch();
+          return { ok: true, total: rows.length };
+        } else if (args.action === 'undo') {
+          const last = this.winners.length ? this.winners[this.winners.length - 1].round : 0;
+          if (!last) return { ok: false, error: '没有可撤销的' };
+          const removed = this.winners.filter((w) => w.round === last);
+          this.winners = this.winners.filter((w) => w.round !== last);
+          D.round = Math.max(0, (D.round || 0) - 1);
+          D.lastResults = [];
+          D.last = this.winners.length ? this.winners[this.winners.length - 1].name : null;
+          this._save();
+          this.touch();
+          return { ok: true, undone: removed.map((w) => w.name).join('、'), round: last };
+        } else if (args.action === 'removeWinner') {
+          // 单独摘掉一个中奖的人（比如他已经走了），轮次号不动，免得后面重号
+          const name = String(args.name || '').trim();
+          if (!name) return { ok: false, error: '要删谁？' };
+          const round = args.round == null ? null : Number(args.round);
+          let idx = -1;
+          for (let i = this.winners.length - 1; i >= 0; i--) {
+            if (this.winners[i].name !== name) continue;
+            if (round != null && this.winners[i].round !== round) continue;
+            idx = i;
+            break;
+          }
+          if (idx < 0) return { ok: false, error: '中奖名单里没有这个人' };
+          const removed = this.winners.splice(idx, 1)[0];
+          // 上一屏结果里只有最近一轮的人；摘的要是更早几轮的，那一屏本来就没有他，不用动
+          if (round == null || round === D.round) {
+            D.lastResults = (D.lastResults || []).filter((w) => w.name !== removed.name);
+          }
+          const left = this.winners.filter((w) => w.name === name);
+          D.last = left.length ? left[left.length - 1].name : null;
+          this._save();
+          this.touch();
+          return { ok: true, removed: removed.name, round: removed.round };
+        } else return { ok: false, error: '未知抽奖指令' };
+        D.candidates = this.participants.map((p) => p.name);
+        this._save();
+        this.touch();
+        return { ok: true };
+      }
+      // 投票
+      case 'vote': {
+        const V = S.vote;
+        if (args.action === 'set') {
+          const opts = (args.options || [])
+            .map((o) => String(o || '').trim())
+            .filter(Boolean)
+            .slice(0, 8);
+          V.question = String(args.question || '').trim().slice(0, 40);
+          V.options = opts.map((label, i) => ({
+            id: 'o' + (i + 1),
+            label: label.slice(0, 30),
+            count: 0, dCount: 0, wCount: 0,
+          }));
+          this.voteTokens = Object.create(null);
+          this.voteUids = Object.create(null);
+          V.open = false; V.closed = false; V.total = 0;
+          V.totalD = 0; V.totalW = 0; V.openedAt = 0;
+          // 上一轮要是开着倒计时就换题，尾巴上的倒计时也得一起清，不然新题头顶还挂着旧钟
+          V.endsAt = 0; V.remain = 0;
+          V.dm = { accepted: 0, dup: 0, outsider: 0, invalid: 0 };
+          S.stats.votes = 0;
+        } else if (args.action === 'channel') {
+          // 票从哪来。改通道不清票，主持人临场换路子不该把已经投掉的作废
+          const c = String(args.value || '');
+          if (c !== 'danmaku' && c !== 'web' && c !== 'both') return { ok: false, error: '途径只有线上分会场、现场扫码、两边都收' };
+          V.channel = c;
+        } else if (args.action === 'strict') {
+          // 默认只认名单。关掉就是谁都能投
+          if (args.on !== undefined) V.strict = !!args.on;
+          else V.strict = !V.strict;
+        } else if (args.action === 'open') {
+          if (!V.options.length) return { ok: false, error: '先设好题目和选项' };
+          V.open = true; V.closed = false;
+          V.openedAt = Date.now();
+          S.scene = 'vote';
+        } else if (args.action === 'timer') {
+          // 计时投票：直接开，到点由 _startTicker 自动收票，主持人不用盯着
+          if (!V.options.length) return { ok: false, error: '先设好题目和选项' };
+          const sec = Math.max(0, Math.min(3600, Number(args.seconds) || 0));
+          if (!sec) {
+            V.endsAt = 0; V.remain = 0;
+          } else {
+            V.endsAt = Date.now() + sec * 1000;
+            V.open = true; V.closed = false;
+            V.openedAt = Date.now();
+            S.scene = 'vote';
+          }
+        } else if (args.action === 'close') {
+          V.open = false; V.closed = true;
+          V.endsAt = 0; V.remain = 0;   // 手动结束就把计时一起停了，别留个鬼表在屏上
+        } else if (args.action === 'reset') {
+          this.voteTokens = Object.create(null);
+          this.voteUids = Object.create(null);
+          V.dm = { accepted: 0, dup: 0, outsider: 0, invalid: 0 };
+          this._recountVote();
+          V.open = false; V.closed = false;
+          V.endsAt = 0; V.remain = 0; V.openedAt = 0;
+        } else if (args.action === 'reveal') {
+          V.open = false; V.closed = true;
+          V.endsAt = 0; V.remain = 0;
+        } else if (args.action === 'bank_set') {
+          // 题库：提前存好的几套题。一套 = 题目 + 两到八个选项
+          const list = Array.isArray(args.bank) ? args.bank.slice(0, 20) : [];
+          V.bank = list
+            .map((x) => ({
+              q: String((x && x.q) || '').trim().slice(0, 40),
+              options: (Array.isArray(x && x.options) ? x.options : [])
+                .map((o) => String(o || '').trim())
+                .filter(Boolean)
+                .slice(0, 8)
+                .map((o) => o.slice(0, 30)),
+            }))
+            .filter((x) => x.q && x.options.length >= 2);
+          if (V.bankAt >= V.bank.length) V.bankAt = -1;
+        } else if (args.action === 'bank_apply') {
+          const item = V.bank[args.index | 0];
+          if (!item) return { ok: false, error: '题库里没有这一套' };
+          V.bankAt = args.index | 0;
+          V.question = item.q;
+          V.options = item.options.map((label, i) => ({
+            id: 'o' + (i + 1), label,
+            count: 0, dCount: 0, wCount: 0,
+          }));
+          this.voteTokens = Object.create(null);
+          this.voteUids = Object.create(null);
+          V.open = false; V.closed = false; V.total = 0;
+          V.totalD = 0; V.totalW = 0; V.openedAt = 0;
+          // 上一轮要是开着倒计时就换题，尾巴上的倒计时也得一起清，不然新题头顶还挂着旧钟
+          V.endsAt = 0; V.remain = 0;
+          V.dm = { accepted: 0, dup: 0, outsider: 0, invalid: 0 };
+          S.stats.votes = 0;
+        } else if (args.action === 'bank_next') {
+          if (!V.bank.length) return { ok: false, error: '题库是空的，先在投票页存几套题' };
+          const r = this.command('vote', { action: 'bank_apply', index: (V.bankAt + 1) % V.bank.length });
+          if (r.ok) r.index = V.bankAt;
+          return r;
+        } else return { ok: false, error: '未知投票指令' };
+        this._save();
+        this.touch();
+        return { ok: true };
+      }
+      // 竞猜：预设题目答案，开抢答，盯弹幕
+      case 'quiz': {
+        const Q = S.quiz;
+        if (args.action === 'bank') {
+          const list = Array.isArray(args.list) ? args.list : [];
+          Q.bank = list.slice(0, 60).map((x) => ({
+            q: String((x && x.q) || '').trim().slice(0, 80),
+            a: String((x && x.a) || '').trim().slice(0, 60),
+          })).filter((x) => x.q);
+          if (Q.index >= Q.bank.length) Q.index = Q.bank.length - 1;
+        } else if (args.action === 'set') {
+          Q.q = String(args.question || '').trim().slice(0, 80);
+          Q.a = String(args.answer || '').trim().slice(0, 60);
+          // 手写的一题不跟题库排队，题号清掉，大屏就不会写「第几题」写错
+          Q.index = -1;
+          Q.winner = null;
+          Q.open = false;
+          Q.showAnswer = false;
+          Q.startedAt = 0;
+          Q.dm = { accepted: 0, late: 0, outsider: 0, invalid: 0 };
+        } else if (args.action === 'start') {
+          return this._quizStart(args.index == null ? null : args.index | 0);
+        } else if (args.action === 'again') {
+          return this._quizStart(null);
+        } else if (args.action === 'next') {
+          if (!Q.bank.length) return { ok: false, error: '题库是空的，先在下面录题' };
+          const target = Q.index + 1;
+          if (target >= Q.bank.length) return { ok: false, error: '题库到最后一题了' };
+          return this._quizStart(target);
+        } else if (args.action === 'prev') {
+          if (!Q.bank.length) return { ok: false, error: '题库是空的' };
+          const target = Math.max(0, Q.index - 1);
+          return this._quizStart(target);
+        } else if (args.action === 'close') {
+          Q.open = false;
+        } else if (args.action === 'reveal') {
+          Q.open = false;
+          Q.showAnswer = true;
+        } else if (args.action === 'strict') {
+          if (args.on !== undefined) Q.strict = !!args.on;
+          else Q.strict = !Q.strict;
+        } else if (args.action === 'reset') {
+          Q.winner = null;
+          Q.showAnswer = false;
+          Q.open = false;
+          Q.dm = { accepted: 0, late: 0, outsider: 0, invalid: 0 };
+        } else if (args.action === 'clear') {
+          Q.answers = [];
+        } else return { ok: false, error: '未知竞猜指令' };
+        this._save();
+        this.touch();
+        return { ok: true, quiz: { index: Q.index, open: Q.open, winner: Q.winner } };
+      }
+      // 边框皮肤
+      case 'skin': {
+        const K = S.skin;
+        if (args.action === 'reload') {
+          this.refreshSkins();
+        } else if (args.action === 'set') {
+          if (!K.list.some((x) => x.file === args.file)) return { ok: false, error: '皮肤文件夹里没有这张' };
+          K.current = args.file;
+          this._skinOff = false;
+          const meta = K.list.find((x) => x.file === args.file);
+          if (meta && typeof meta.opacity === 'number') K.opacity = meta.opacity;
+        } else if (args.action === 'next' || args.action === 'prev') {
+          if (!K.list.length) return { ok: false, error: '皮肤文件夹是空的' };
+          const i = K.list.findIndex((x) => x.file === K.current);
+          const d = args.action === 'next' ? 1 : -1;
+          const next = K.list[((i < 0 ? 0 : i) + d + K.list.length) % K.list.length];
+          K.current = next.file;
+          this._skinOff = false;
+        } else if (args.action === 'off') {
+          K.current = '';
+          this._skinOff = true;
+        } else if (args.action === 'opacity') {
+          K.opacity = clamp01(args.value, K.opacity);
+        } else if (args.action === 'anim') {
+          // 动效只影响大屏那层 CSS，不碰皮肤图本身
+          const v = String(args.value || 'none');
+          if (!['none', 'breath', 'petals'].includes(v)) return { ok: false, error: '未知动效' };
+          K.anim = v;
+        } else if (args.action === 'view') {
+          // 画面自己缩放和挪位。边框图不透明会压住四边，把画面缩进去让开
+          const V = K.view;
+          if (args.reset) {
+            V.scale = 1; V.x = 0; V.y = 0;
+          } else {
+            if (typeof args.scale === 'number') V.scale = Math.max(0.5, Math.min(1, Number(args.scale)));
+            if (typeof args.x === 'number') V.x = Math.max(-30, Math.min(30, Number(args.x)));
+            if (typeof args.y === 'number') V.y = Math.max(-30, Math.min(30, Number(args.y)));
+          }
+        } else return { ok: false, error: '未知边框指令' };
+        this._save();
+        this.touch();
+        return { ok: true, current: K.current, total: K.list.length };
+      }
+      // 大屏图层：数组顺序就是叠放顺序，越靠后越在前面
+      case 'layers': {
+        const L = S.layers;
+        if (args.action === 'reset') {
+          S.layers = this._default().layers;
+          this._save();
+          this.touch();
+          return { ok: true, layers: S.layers };
+        }
+        const i = L.findIndex((x) => x.key === args.key);
+        if (i < 0) return { ok: false, error: '没有这一层' };
+        if (args.action === 'up' || args.action === 'down') {
+          // up = 往前提 = 在数组里往后挪，和列表的视觉顺序一致
+          const to = i + (args.action === 'up' ? 1 : -1);
+          if (to < 0 || to >= L.length) return { ok: false, error: args.action === 'up' ? '已经在最前面了' : '已经压到最底了' };
+          const t = L[i]; L[i] = L[to]; L[to] = t;
+        } else if (args.action === 'toggle') {
+          L[i].on = args.on !== false;
+        } else if (args.action === 'opacity') {
+          L[i].opacity = clamp01(args.value, L[i].opacity);
+        } else return { ok: false, error: '未知图层指令' };
+        this._save();
+        this.touch();
+        return { ok: true, layers: S.layers };
+      }
+      // B 站直连：向导里存的房间号、cookie、权限确认、报名导入
+      case 'bili': {
+        const B = this.bili;
+        if (args.action === 'set') {
+          if (args.roomId != null) {
+            const r = String(args.roomId).trim();
+            if (r && !/^\d{2,12}$/.test(r)) return { ok: false, error: '直播间号是纯数字，填房间地址最后那串' };
+            B.roomId = r;
+          }
+          if (args.cookie != null) {
+            let c = String(args.cookie || '').trim();
+            c = c.replace(/^cookie\s*:\s*/i, '').replace(/[\r\n]+/g, ' ').trim();
+            if (c && !/SESSDATA=/.test(c)) return { ok: false, error: '这段里没有 SESSDATA，确认一下粘的是不是 cookie' };
+            B.cookie = c.slice(0, 4000);
+            B.cookieAt = c ? Date.now() : 0;
+            const m = c.match(/DedeUserID=(\d+)/);
+            if (m) B.hostUid = m[1];
+          }
+          if (args.hostUid != null) B.hostUid = String(args.hostUid).replace(/\D/g, '').slice(0, 20);
+          this._saveBili();
+          if (B.hostUid) this._ensureHost();
+          this.touch();
+          return { ok: true, bili: this.biliView() };
+        }
+        if (args.action === 'ack') {
+          B.permAck = args.on !== false;
+          this._saveBili();
+          this.touch();
+          return { ok: true, bili: this.biliView() };
+        }
+        if (args.action === 'clear_cookie') {
+          // 连主播身份一起撤掉：没有 cookie 就没有"主播"，留着反而让人以为还认得出来
+          B.cookie = '';
+          if (B.hostUid) {
+            this.whitelist.people = this.whitelist.people.filter((p) => !(p.note === 'host'));
+            this._reindexWhitelist();
+            this._savePolicy();
+          }
+          B.hostUid = '';
+          this._saveBili();
+          this.touch();
+          return { ok: true, bili: this.biliView() };
+        }
+        if (args.action === 'import_uids') return this.importUids(args.text, { replace: args.replace === true });
+        if (args.action === 'start') {
+          if (!this.bridge) return { ok: false, error: '弹幕桥没加载，重启一下服务' };
+          if (!B.roomId) return { ok: false, error: '先填直播间号' };
+          const st = this.bridge.start({ roomId: B.roomId, cookie: B.cookie });
+          this.touch();
+          return {
+            ok: true,
+            bridge: st,
+            note: B.cookie ? '' : '没存 cookie，现在是游客身份，人一多容易被踢',
+          };
+        }
+        if (args.action === 'stop') {
+          if (!this.bridge) return { ok: false, error: '弹幕桥没加载，重启一下服务' };
+          const st = this.bridge.stop();
+          this.touch();
+          return { ok: true, bridge: st };
+        }
+        if (args.action === 'tested') {
+          // 详情一起存下来：不然控制台一收到状态推送，刚测出来的房间和条数就没了
+          B.lastTest = {
+            ok: args.ok === true,
+            at: Date.now(),
+            message: String(args.message || '').slice(0, 200),
+            detail: (args.detail && typeof args.detail === 'object') ? args.detail : null,
+          };
+          this._saveBili();
+          this.touch();
+          return { ok: true, bili: this.biliView() };
+        }
+        return { ok: false, error: '未知 B 站指令' };
+      }
+      case 'play': {
+        // ---- 控制台直接改节目单：增、删、改、挪 ----
+        if (args.action === 'add' || args.action === 'remove'
+          || args.action === 'update' || args.action === 'move') {
+          const N = this.playlist.length;
+          const P = this.state.program;
+
+          if (args.action === 'add') {
+            const kind = String(args.kind || 'standby').toLowerCase();
+            if (!PROGRAM_KINDS.includes(kind)) return { ok: false, error: '没有这种类型' };
+            const at = args.index == null ? N : Math.max(0, Math.min(N, args.index | 0));
+            this.playlist.splice(at, 0, this._newProgramItem(kind));
+            // 插在正在播的那项前面，当前位置要跟着往后挪一格，不然会指错人
+            if (P.index >= at && P.index >= 0) P.index += 1;
+          } else if (args.action === 'remove') {
+            const i = args.index | 0;
+            if (i < 0 || i >= N) return { ok: false, error: '没有这一项' };
+            this.playlist.splice(i, 1);
+            if (P.index > i) P.index -= 1;
+            else if (P.index === i) P.index = i - 1;   // 删掉的正是正在播的，退回上一项
+          } else if (args.action === 'update') {
+            const i = args.index | 0;
+            const it = this.playlist[i];
+            if (!it) return { ok: false, error: '没有这一项' };
+            if (args.title != null) it.title = String(args.title).slice(0, 30) || '第 ' + (i + 1) + ' 项';
+            if (args.kind != null) {
+              const k = String(args.kind).toLowerCase();
+              if (!PROGRAM_KINDS.includes(k)) return { ok: false, error: '没有这种类型' };
+              it.kind = k;
+            }
+          } else {
+            const i = args.index | 0;
+            const j = i + (args.dir === 'up' ? -1 : 1);
+            if (i < 0 || i >= N || j < 0 || j >= N) return { ok: false, error: '到头了，挪不动' };
+            const moved = this.playlist.splice(i, 1)[0];
+            this.playlist.splice(j, 0, moved);
+            if (P.index === i) P.index = j;
+            else if (P.index === j) P.index = i;
+          }
+
+          if (!this._writePlaylist()) return { ok: false, error: '节目单文件写不进去，可能是只读' };
+          this._syncProgramView();
+          this._save();
+          this.touch();
+          // 把挪完的顺序一起带回去：控制台拿这份直接重画，不用等状态推送，
+          // 也不用自己猜着挪（猜错一次，后面的高亮和进度就全错位）
+          return { ok: true, total: this.playlist.length, index: P.index, items: this.state.program.items };
+        }
+
+        if (args.action === 'reload') {
+          this._loadPlaylist();
+          this.touch();
+          return { ok: true, total: this.playlist.length };
+        }
+        if (args.action === 'goto') return this.gotoProgram(args.index | 0);
+        if (args.action === 'next') return this.goProgram(1);
+        if (args.action === 'prev') return this.goProgram(-1);
+        if (args.action === 'rehearse') return this.rehearse();
+        if (args.action === 'reset') {
+          this.state.program.index = -1;
+          this._syncProgramView();
+          this.touch();
+          return { ok: true };
+        }
+        return { ok: false, error: '未知节目单指令' };
+      }
+      // 直播流模块：切源、填拉流地址、选设备
+      case 'streams': {
+        const st = this.state.streams;
+        if (args.action !== 'set') return { ok: false, error: '未知直播流指令' };
+        if (args.source !== undefined) {
+          if (!['bili', 'device', 'url'].includes(args.source)) return { ok: false, error: '不认识这种直播流源' };
+          st.source = args.source;
+        }
+        if (args.url !== undefined) st.url = String(args.url || '').trim().slice(0, 2000);
+        if (args.deviceId !== undefined) st.deviceId = String(args.deviceId || '').slice(0, 200);
+        if (args.deviceLabel !== undefined) st.deviceLabel = String(args.deviceLabel || '').slice(0, 120);
+        this.touch();
+        return { ok: true, streams: Object.assign({}, st) };
+      }
+      case 'refresh_media': {
+        this.refreshMedia();
+        this.refreshSkins();
+        this.touch();
+        return { ok: true, media: S.media };
+      }
+      default:
+        return { ok: false, error: '未知指令 ' + cmd };
+    }
+  }
+
+  // ---------- 手机端（公网入口，不需要令牌） ----------
+  wallJoin(name) {
+    const n = String(name || '').trim().slice(0, 12);
+    if (!n) return { ok: false, error: '先起个名字' };
+    // 这个口子谁都能调，名单得有个顶：不设上限的话有人写个脚本刷一晚上，名单和中奖池全废
+    if (this.participants.length >= 5000) return { ok: false, error: '名单已经满了（5000 人），找主持人加' };
+    if (!this.participants.some((p) => p.name === n)) {
+      this.participants.push({ id: crypto.randomUUID(), name: n, at: Date.now() });
+      this.state.stats.participants = this.participants.length;
+      this.state.draw.candidates = this.participants.map((p) => p.name);
+      this._save();
+      this.touch();
+    }
+    return { ok: true, name: n };
+  }
+
+  wallVote(optionId, token) {
+    const V = this.state.vote;
+    if (!V.open) return { ok: false, error: '投票还没开始' };
+    if (V.channel !== 'web' && V.channel !== 'both') return { ok: false, error: '这回只收线上分会场的弹幕票' };
+    // 设备标识只认不长的字符串：传个对象或者几千字的串进来，票表会被塞成什么样不好说
+    if (typeof token !== 'string' || !token) return { ok: false, error: '缺少设备标识' };
+    token = token.slice(0, 64);
+    if (!V.options.some((o) => o.id === optionId)) return { ok: false, error: '没有这个选项' };
+    if (this.voteTokens[token]) {
+      if (this.voteTokens[token] === optionId) return { ok: true, same: true };
+      return { ok: false, error: '你已经投过了' };
+    }
+    this.voteTokens[token] = optionId;
+    this._recountVote();
+    this._save();
+    this.touch();
+    return { ok: true };
+  }
+
+  wallVoted(token) {
+    return this.voteTokens[token] || null;
+  }
+
+  reportPlayback(data) {
+    if (!data) return;
+    if (data.perf) {
+      // 大屏自己报的帧率和 DOM 数，只在 ?perf=1 时上报
+      this.perf = {
+        fps: Number(data.perf.fps) || 0,
+        lag: Number(data.perf.lag) || 0,
+        nodes: Number(data.perf.nodes) || 0,
+        at: Date.now(),
+      };
+    }
+    for (const k of ['mv', 'music']) {
+      if (data[k]) {
+        this.playback[k] = {
+          playing: !!data[k].playing,
+          time: Number(data[k].time) || 0,
+          duration: Number(data[k].duration) || 0,
+        };
+      }
+    }
+    this._broadcast('playback', this.playback);
+  }
+}
+
+module.exports = { Store, IMG_EXT, AUD_EXT, VID_EXT };

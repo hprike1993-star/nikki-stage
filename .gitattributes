@@ -1,0 +1,11 @@
+# 换行符：代码和文档统一 LF，批处理必须是 Windows 的 CRLF（cmd 对纯 LF 的批处理会出怪问题）
+* text=auto
+*.bat text eol=crlf
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.csv text eol=lf
+*.svg text eol=lf
+*.txt text eol=lf

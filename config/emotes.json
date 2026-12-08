@@ -1,0 +1,4 @@
+{
+  "_readme": "表情码表：key -> 本地文件名。key 不带方括号，弹幕里写 [key] 就会换成图。用 tools/fetch_emotes.js 自动下载生成，别手写。",
+  "items": {}
+}

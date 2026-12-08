@@ -1,0 +1,5 @@
+{
+  "_readme": "mode: strict = 名单外一律拦住；open = 全放。uid 优先，name 兜底。",
+  "mode": "strict",
+  "people": []
+}

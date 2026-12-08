@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>暖暖生贺 · 大屏</title>
+<link rel="stylesheet" href="/assets/screen.css" />
+</head>
+<body>
+<div id="viewport">
+  <div id="stage">
+    <!-- 画面容器：边框不透明压边时，整块缩一缩挪一挪，边框和弹幕留在外面不跟着动 -->
+    <div id="frameBox">
+
+    <!-- 背景 -->
+    <div class="bg-layer">
+      <div class="bg-glow g1"></div>
+      <div class="bg-glow g2"></div>
+      <div class="bg-grain"></div>
+    </div>
+
+    <!-- 场景：待机 -->
+    <section class="scene" data-scene="standby">
+      <div class="sb-wrap">
+        <div class="sb-kicker">NIKKI BIRTHDAY LIVE</div>
+        <h1 class="sb-title">暖暖生贺大屏</h1>
+        <div class="sb-line"></div>
+        <div class="sb-sub">愿你走过的每一段路，都开满花</div>
+        <div class="sb-clock" id="sbClock">--:--</div>
+      </div>
+    </section>
+
+    <!-- 场景：纯弹幕 -->
+    <section class="scene" data-scene="danmaku">
+      <div class="dm-head">
+        <span class="dm-head-dot"></span>
+        <span>弹幕墙</span>
+      </div>
+    </section>
+
+    <!-- 场景：图片 -->
+    <section class="scene" data-scene="image">
+      <div class="img-stage">
+        <img id="imgEl" class="img-el" alt="" />
+        <div class="img-cap" id="imgCap"></div>
+        <div class="img-badge" id="imgBadge"></div>
+      </div>
+    </section>
+
+    <!-- 场景：MV -->
+    <section class="scene" data-scene="mv">
+      <video id="mvEl" class="mv-el" playsinline preload="auto"></video>
+      <div class="mv-bar"><div class="mv-bar-in" id="mvBar"></div></div>
+    </section>
+
+    <!-- 场景：PPT（后端已经导成图片，这里就按图片放） -->
+    <section class="scene" data-scene="ppt">
+      <img id="pptEl" class="ppt-el" alt="" />
+      <div class="ppt-badge" id="pptBadge"></div>
+    </section>
+
+    <!-- 场景：音乐 -->
+    <section class="scene" data-scene="music">
+      <div class="mu-wrap">
+        <div class="mu-disc">
+          <div class="mu-disc-inner"></div>
+        </div>
+        <div class="mu-meta">
+          <div class="mu-label">NOW PLAYING</div>
+          <div class="mu-title" id="muTitle">未选择曲目</div>
+          <div class="mu-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="mu-progress"><div class="mu-progress-in" id="muBar"></div></div>
+          <div class="mu-time" id="muTime">00:00 / 00:00</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 场景：抽奖 -->
+    <section class="scene" data-scene="draw">
+      <div class="dw-wrap">
+        <div class="dw-kicker">LUCKY DRAW<span class="dw-round" id="dwRound"></span></div>
+        <div class="dw-cards" id="dwCards"></div>
+        <div class="dw-sub" id="dwSub">等待主持人开始抽奖</div>
+      </div>
+    </section>
+
+    <!-- 场景：投票 -->
+    <section class="scene" data-scene="vote">
+      <div class="vt-wrap">
+        <div class="vt-kicker" id="vtKicker">VOTE</div>
+        <div class="vt-q" id="vtQ">还没有设置投票</div>
+        <div class="vt-timer" id="vtTimer"></div>
+        <div class="vt-list" id="vtList"></div>
+        <div class="vt-total" id="vtTotal"></div>
+        <div class="vt-how" id="vtHow"></div>
+      </div>
+    </section>
+
+    <!-- 场景：竞猜抢答 -->
+    <section class="scene" data-scene="quiz">
+      <div class="qz-wrap">
+        <div class="qz-kicker" id="qzKicker">QUIZ</div>
+        <div class="qz-q" id="qzQText">还没有出题</div>
+        <div class="qz-state" id="qzState">等主持人出题</div>
+        <div class="qz-winner" id="qzWinner">
+          <div class="qz-win-seat" id="qzWinSeat"></div>
+          <div class="qz-win-name" id="qzWinName"></div>
+        </div>
+        <div class="qz-answer" id="qzAnswer"></div>
+        <div class="qz-how" id="qzHow"></div>
+      </div>
+    </section>
+
+    <!-- 场景：直播流（B 站直播间 / 摄像头采集卡 / 自定义拉流地址，由直播流模块决定播哪个） -->
+    <section class="scene" data-scene="live">
+      <div class="lv-wrap">
+        <video id="lvVideo" class="lv-video" playsinline preload="none"></video>
+        <div class="lv-tip" id="lvTip">正在接上直播流…</div>
+      </div>
+    </section>
+
+    <!-- 场景：中奖名单 -->
+    <section class="scene" data-scene="board">
+      <div class="bd-wrap">
+        <div class="bd-kicker">WINNERS<span class="bd-count" id="bdCount"></span></div>
+        <div class="bd-title">今日中奖名单</div>
+        <div class="bd-grid" id="bdGrid"></div>
+        <div class="bd-sub" id="bdSub"></div>
+      </div>
+    </section>
+
+    <!-- 场景：黑场 -->
+    <section class="scene" data-scene="black"></section>
+
+    </div><!-- /frameBox -->
+
+    <!-- 弹幕浮层 -->
+    <div id="dmLayer" class="dm-layer"></div>
+
+    <!-- 精选上墙：主持人钉住的几条，浮在弹幕上面、边框下面 -->
+    <div id="pinBox" class="pin-box"></div>
+
+    <!-- 边框皮肤：压在所有场景和弹幕之上，中间是透明的 -->
+    <div id="skinLayer" class="skin-layer"><img id="skinEl" alt="" draggable="false" /></div>
+
+    <!-- 连接异常提示 -->
+    <div id="connTip" class="conn-tip">连接中断，正在重连…</div>
+
+    <!-- 首次点击解锁 -->
+    <div id="unlock" class="unlock">
+      <div class="unlock-box">
+        <div class="unlock-title">点击此屏开始</div>
+        <div class="unlock-sub">浏览器需要一次点击才能播放声音</div>
+      </div>
+    </div>
+  </div>
+</div>
+<audio id="bgm" preload="auto"></audio>
+<script src="/assets/vendor/hls.min.js"></script>
+<script src="/assets/screen.js"></script>
+</body>
+</html>

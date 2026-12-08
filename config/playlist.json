@@ -1,0 +1,45 @@
+{
+  "_readme": "节目单。一项只有 title（名字）和 kind（用哪个模块），控制台按「下一项」就按这个顺序走。kind 可选：standby / danmaku / live / image / mv / music / ppt / draw / vote / quiz / board / black。",
+  "items": [
+    {
+      "title": "开场 · 待机",
+      "kind": "standby"
+    },
+    {
+      "title": "暖场 · 立绘轮播",
+      "kind": "image"
+    },
+    {
+      "title": "竞猜",
+      "kind": "quiz"
+    },
+    {
+      "title": "开场 MV · 3.0 开门",
+      "kind": "mv"
+    },
+    {
+      "title": "弹幕互动",
+      "kind": "danmaku"
+    },
+    {
+      "title": "抽奖 · 第一轮",
+      "kind": "draw"
+    },
+    {
+      "title": "投票 · 最想听哪首",
+      "kind": "vote"
+    },
+    {
+      "title": "抽奖 · 第二轮",
+      "kind": "draw"
+    },
+    {
+      "title": "中奖名单",
+      "kind": "board"
+    },
+    {
+      "title": "结束 · 待机",
+      "kind": "standby"
+    }
+  ]
+}

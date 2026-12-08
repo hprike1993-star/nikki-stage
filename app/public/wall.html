@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>暖暖生贺 · 弹幕墙</title>
+<link rel="stylesheet" href="/assets/wall.css" />
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title">弹幕上墙 · 投票 · 看中奖</div>
+    <div class="sub">写下你想说的话，它会飞上大屏；投票和中奖名单也在这里看</div>
+  </header>
+
+  <section class="card" id="joinCard">
+    <label class="lbl">你的名字</label>
+    <div class="row">
+      <input id="nameInput" type="text" maxlength="12" placeholder="随便起，别太长" />
+      <button id="joinBtn" class="primary">进入</button>
+    </div>
+    <div class="tip" id="joinTip"></div>
+  </section>
+
+  <section class="card hid" id="sendCard">
+    <div class="me">我是 <b id="meName"></b><button id="changeName" class="mini">改名</button></div>
+    <div class="row">
+      <input id="msgInput" type="text" maxlength="40" placeholder="说点什么…" />
+      <button id="sendBtn" class="primary">发送</button>
+    </div>
+    <div class="tags" id="tags">
+      <span class="tag">生日快乐！</span>
+      <span class="tag">暖暖永远开心</span>
+      <span class="tag">今天好美</span>
+      <span class="tag">愿你来年也顺利</span>
+      <span class="tag">打卡打卡</span>
+      <span class="tag">全场尖叫</span>
+    </div>
+    <div class="tip" id="sendTip"></div>
+  </section>
+
+  <section class="card hid" id="voteCard">
+    <div class="lbl">投票</div>
+    <div class="q" id="voteQ"></div>
+    <div class="opts" id="voteOpts"></div>
+    <div class="tip" id="voteTip"></div>
+  </section>
+
+  <section class="card hid" id="resultCard">
+    <div class="lbl">中奖名单 <span id="winMeta"></span></div>
+    <div id="winList"></div>
+    <div class="tip">抽到你的时候，大屏上会有名字</div>
+  </section>
+
+  <footer>
+    和朋友一起发，弹幕才会热闹
+  </footer>
+</div>
+<script src="/assets/wall.js"></script>
+</body>
+</html>
