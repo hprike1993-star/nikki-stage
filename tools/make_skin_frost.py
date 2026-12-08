@@ -6,8 +6,8 @@
 重度模糊后当边框底纹，中间挖掉一个圆角矩形洞，只留一圈边带；
 再在内沿压两道描金细线，右下角贴一个很小的官方字标。
 
-用法（PowerShell 或 cmd）：
-    "C:/jingjing/voice/venv/Scripts/python.exe" tools/make_skin_frost.py
+用法（PowerShell 或 cmd，换成你本机装了 Pillow 的 python）：
+    python tools/make_skin_frost.py
 
 输出：media/skins/03-frost.png（3840×2160，中间透明）
 依赖：Pillow（只在做皮肤时需要，程序本身不依赖）

@@ -7,7 +7,7 @@
  * 这个脚本负责「把别人的弹幕抓过来」，支持两种源：
  *
  *   1) Socket.IO（DanmakuParty、各种年会墙都是这个）
- *      node tools/danmaku_bridge.js --socketio http://192.168.5.9:8000 --event danmaku
+ *      node tools/danmaku_bridge.js --socketio http://192.168.1.9:8000 --event danmaku
  *      不知道事件名就先加 --probe 看一眼它到底发什么
  *
  *   2) 普通 HTTP 接口（B 站中转器、自己写的转发器都可以）
