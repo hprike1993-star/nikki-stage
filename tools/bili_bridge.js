@@ -141,7 +141,10 @@ class DanmakuBridge {
           : '拿不到弹幕凭证：' + ((dm && dm.message) || '返回码 ' + code));
       }
       token = dm.data.token || '';
-      uid = dm.data.uid || 0;
+      // getDanmuInfo 返回里已经不带 uid 了（2026-12-08 实测是 undefined）。
+      // 登录态必须从 cookie 的 DedeUserID 补，否则 uid=0 跟 token 绑定的账号对不上，
+      // 认证包一发出去服务端就把连接剪了——表现就是「游客能连，登录反而连不上」。
+      uid = dm.data.uid || identity.uidOf(cookie);
       const h = (dm.data.host_list || []).find((x) => x.wss_port) || (dm.data.host_list || [])[0];
       if (h) { host = h.host; port = h.wss_port || 443; }
     } catch (e) {
@@ -216,7 +219,9 @@ class DanmakuBridge {
     });
     ws.on('close', () => {
       if (this.ws !== ws) return;
-      this._retry(this.state === 'live' ? '' : '连接被服务器关掉了');
+      this._retry(this.state === 'live'
+        ? ''
+        : '连接被服务器关掉了（多半是登录态和 token 对不上，重新登录一次试试）');
     });
   }
 

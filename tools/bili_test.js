@@ -196,6 +196,9 @@ async function connectTest(opts) {
     token = dm.data.token || '';
     // getDanmuInfo 的 uid 只在登录时给；nav 那次已经判过登录态了，这里只补个兜底
     if (dm.data.uid && !res.login.uid) res.login.uid = dm.data.uid;
+    // 新版接口 data 里可能压根没有 uid，登录态就从 cookie 的 DedeUserID 取——
+    // 认证包发 uid=0 会被服务端立刻剪断，游客能连、登录反而连不上就是这么来的。
+    if (!res.login.uid) res.login.uid = identity.uidOf(cookie);
     const h = (dm.data.host_list || []).find((x) => x.wss_port) || (dm.data.host_list || [])[0];
     if (h) { host = h.host; port = h.wss_port || 443; }
     res.token = { got: !!token, host, port };
@@ -211,6 +214,7 @@ async function connectTest(opts) {
     const out = { authed: false, msgs: 0, uniques: 0, sample: [] };
     const senders = new Set();
     let settled = false;
+    let authedAt = 0;
     let ws = null;
     const finish = (message) => {
       if (settled) return;
@@ -237,7 +241,7 @@ async function connectTest(opts) {
     });
     ws.on('message', (buf) => {
       for (const p of parseFrame(buf)) {
-        if (p.op === 8) { out.authed = true; continue; }
+        if (p.op === 8) { out.authed = true; authedAt = Date.now(); continue; }
         if (p.op !== 5 || !p.json || !p.json.cmd) continue;
         if (!String(p.json.cmd).startsWith('DANMU_MSG')) continue;
         const info = p.json.info || [];
@@ -249,7 +253,16 @@ async function connectTest(opts) {
       }
     });
     ws.on('error', (e) => finish('连接出错：' + (e && e.message ? e.message : '未知原因')));
-    ws.on('close', () => { if (!settled) finish(out.authed ? '' : '连接被服务器关掉了'); });
+    ws.on('close', () => {
+      if (settled) return;
+      // 认证过了却在 3 秒内被剪，等于没连上——以前这里只看 authed 就报通过，
+      // 把「登录态 uid 对不上、认证完立刻被踢」判成了体检合格（2026-12-08 修）。
+      if (out.authed && Date.now() - authedAt < 3000) {
+        finish('认证过了但马上被服务器踢了（多半是 uid 和 token 对不上，或者被风控）');
+        return;
+      }
+      finish(out.authed ? '' : '连接被服务器关掉了');
+    });
     // 到点收工
     setTimeout(() => { clearTimeout(guard); clearTimeout(stop); finish(''); }, (sec + 9) * 1000).unref();
   });

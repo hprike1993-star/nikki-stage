@@ -151,6 +151,19 @@ function buvidOf(cookie) {
   return p ? p[1] : '';
 }
 
+/**
+ * 登录态的真实 uid，从 cookie 的 DedeUserID 取。
+ *
+ * 2026-12-08 踩的坑：getDanmuInfo 返回的 data 里已经没有 uid 字段了（以前有），
+ * 代码回退成 0 发认证包，而 token 是用 SESSDATA 换的、绑在账号上——uid=0 对不上，
+ * 服务端认证完一秒内就把连接剪了。游客态 uid 本来就是 0，所以「游客反而能连」。
+ */
+function uidOf(cookie) {
+  const p = parse(cookie).find(([k]) => k === 'DedeUserID');
+  const n = p ? Number(p[1]) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function hasLogin(cookie) {
   return /(^|;\s*)SESSDATA=[^;]+/.test(String(cookie || ''));
 }
@@ -181,4 +194,4 @@ function status() {
   };
 }
 
-module.exports = { load, guest, ticket, effective, buvidOf, hasLogin, whoami, status, parse, stringify, UA };
+module.exports = { load, guest, ticket, effective, buvidOf, uidOf, hasLogin, whoami, status, parse, stringify, UA };
