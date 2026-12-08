@@ -16,6 +16,7 @@ const https = require('https');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { connectWS } = require('./wsraw');
+const identity = require('./bili_identity');
 
 // 别换成"完整版"浏览器 UA：带上 (KHTML, like Gecko) 和四位版本号反而会被 wbi 风控判成伪装脚本（-352），
 // 这个残缺的短 UA 实测能过，和探针保持一致。
@@ -48,14 +49,18 @@ function get(url, cookie, referer) {
   });
 }
 
-/** nav 里的两张图混成 32 位密钥，wbi 签名的核心 */
+/** nav 里的两张图混成 32 位密钥，wbi 签名的核心。顺手把登录态带出来，10 分钟内复用 */
+let navCache = { at: 0, cookie: '', mix: '', login: null };
 async function mixinKey(cookie) {
+  if (navCache.mix && navCache.cookie === (cookie || '') && Date.now() - navCache.at < 600000) {
+    return { mix: navCache.mix, login: navCache.login };
+  }
   const nav = await get('https://api.bilibili.com/x/web-interface/nav', cookie, 'https://www.bilibili.com/');
   const w = nav && nav.data && nav.data.wbi_img;
   if (!w || !w.img_url || !w.sub_url) throw new Error('拿不到 wbi 密钥（接口结构变了？）');
   const pick = (u) => String(u).split('/').pop().split('.')[0];
   const raw = pick(w.img_url) + pick(w.sub_url);
-  return {
+  const out = {
     mix: MIXIN_TABLE.map((i) => raw[i] || '').join('').slice(0, 32),
     login: {
       isLogin: !!(nav.data && nav.data.isLogin),
@@ -63,6 +68,8 @@ async function mixinKey(cookie) {
       uid: (nav.data && nav.data.mid) || 0,
     },
   };
+  navCache = { at: Date.now(), cookie: cookie || '', mix: out.mix, login: out.login };
+  return out;
 }
 
 async function signedQuery(params, cookie) {
@@ -122,14 +129,17 @@ function encode(op, body) {
 async function connectTest(opts) {
   opts = opts || {};
   const roomId = String(opts.roomId || '').trim();
-  const cookie = String(opts.cookie || '').trim();
+  const userCookie = String(opts.cookie || '').trim();
   const sec = Math.max(3, Math.min(20, Number(opts.sec) || 6));
+  // 用户 cookie 优先，缺的 buvid / bili_ticket 用游客身份补上；补不上也不拦着，继续试
+  let cookie = userCookie;
+  try { cookie = await identity.effective(userCookie); } catch (e) { /* 拿不到游客身份就裸连 */ }
   const res = {
     ok: false,
     step: 'room',
     message: '',
     room: { input: roomId, real: '', live: false, title: '' },
-    login: { hasCookie: !!cookie, isLogin: false, uname: '', uid: 0 },
+    login: { hasCookie: !!userCookie, isLogin: false, uname: '', uid: 0, guest: identity.status() },
     token: { got: false, host: '', port: 0 },
     stats: { authed: false, msgs: 0, sec, uniques: 0, sample: [] },
   };
@@ -166,6 +176,13 @@ async function connectTest(opts) {
   let host = 'broadcastlv.chat.bilibili.com';
   let port = 443;
   try {
+    // nav 顺手带回登录态：比 getDanmuInfo 里的 uid 可靠（游客时那个字段干脆没有）
+    const mk = await mixinKey(cookie);
+    if (mk && mk.login) {
+      res.login.isLogin = !!mk.login.isLogin;
+      res.login.uname = mk.login.uname || '';
+      res.login.uid = mk.login.uid || 0;
+    }
     const q = await signedQuery({ id: real, type: 0 }, cookie);
     const dm = await get('https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?' + q, cookie);
     if (!dm || dm.code !== 0) {
@@ -177,7 +194,8 @@ async function connectTest(opts) {
       return res;
     }
     token = dm.data.token || '';
-    res.login.isLogin = !!(dm.data.uid || res.login.isLogin);
+    // getDanmuInfo 的 uid 只在登录时给；nav 那次已经判过登录态了，这里只补个兜底
+    if (dm.data.uid && !res.login.uid) res.login.uid = dm.data.uid;
     const h = (dm.data.host_list || []).find((x) => x.wss_port) || (dm.data.host_list || [])[0];
     if (h) { host = h.host; port = h.wss_port || 443; }
     res.token = { got: !!token, host, port };
@@ -212,6 +230,8 @@ async function connectTest(opts) {
     ws.on('open', () => {
       ws.send(encode(7, JSON.stringify({
         uid: res.login.uid || 0, roomid: real, protover: 3, platform: 'web', type: 2, key: token,
+        // 带上 buvid，服务端才当「有身份的客户端」，不会优先剪掉
+        buvid: identity.buvidOf(cookie),
       })));
       ws.send(encode(2, ''));
     });

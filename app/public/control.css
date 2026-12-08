@@ -406,6 +406,24 @@ input[type="range"] { flex: 1; accent-color: var(--pink); min-width: 80px; }
 .gol { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.6; }
 .gol li::marker { color: var(--pink); }
 
+/* 扫码登录：二维码固定白底，别跟着皮肤走，不然扫不出来 */
+.qrbox {
+  display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap;
+  padding: 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.02);
+}
+.qrbox .qrcode {
+  width: 180px; height: 180px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  padding: 8px; border-radius: 10px; background: #ffffff;
+}
+.qrbox .qrcode img, .qrbox .qrcode canvas, .qrbox .qrcode svg { display: block; width: 100%; height: 100%; }
+.qrbox .qrcode .wait { color: #8a7f7a; font-size: 12px; text-align: center; line-height: 1.5; }
+.qrbox .qrside { flex: 1 1 220px; min-width: 200px; display: flex; flex-direction: column; gap: 8px; }
+.qrst { font-size: 13px; line-height: 1.6; color: var(--ink); }
+.qrst.ok { color: #6fd08c; }
+.qrst.bad { color: #ef6b6b; }
+
 .gtest { display: flex; align-items: center; gap: 12px; padding-top: 2px; flex-wrap: wrap; }
 .gresult {
   padding: 12px 14px; border-radius: 12px;

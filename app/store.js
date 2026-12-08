@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const csv = require('../tools/csv');
 const pptconv = require('./pptconv');
+const biliIdentity = require('../tools/bili_identity');
 
 const IMG_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'];
 const AUD_EXT = ['.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg'];
@@ -95,7 +96,7 @@ class Store {
     this._skinOff = false;
     // B 站直连配置，单独放 data/ 不进版本快照（cookie 不能被打包）
     this.biliFile = path.join(this.dataDir, 'bili.json');
-    this.bili = { roomId: '', cookie: '', cookieAt: 0, hostUid: '', permAck: false, lastTest: null };
+    this.bili = { roomId: '', cookie: '', cookieAt: 0, hostUid: '', uname: '', permAck: false, lastTest: null };
     // 大屏本机的摄像头/采集卡清单，由大屏页面授权后报上来，只存内存不落盘
     this.streamDevices = [];
     // 常驻弹幕桥，由 server 注入（store 自己不认识网络）
@@ -1178,11 +1179,28 @@ class Store {
         this.bili.cookie = String(raw.cookie || '').slice(0, 4000);
         this.bili.cookieAt = Number(raw.cookieAt) || 0;
         this.bili.hostUid = String(raw.hostUid || '').slice(0, 20);
+        this.bili.uname = String(raw.uname || '').slice(0, 30);
         this.bili.permAck = raw.permAck === true;
         this.bili.lastTest = (raw.lastTest && typeof raw.lastTest === 'object') ? raw.lastTest : null;
       }
     } catch (e) { /* 第一次跑没有这个文件，正常 */ }
     if (this.bili.hostUid) this._ensureHost();
+  }
+
+  /**
+   * 把用户粘进来的东西收拾成一行 cookie。
+   * 三种粘法都认：整段 Cookie 头 / 只有 SESSDATA=xxx 这一对 / 光秃秃一段 SESSDATA 值。
+   * 最后一种最常见——从开发者工具「值」那一列双击复制出来的就是它。
+   */
+  _normalizeCookie(raw) {
+    let c = String(raw || '').trim();
+    c = c.replace(/^cookie\s*:\s*/i, '').replace(/[\r\n]+/g, ' ').trim();
+    c = c.replace(/^["']|["']$/g, '').trim();
+    if (!c) return '';
+    if (/SESSDATA\s*=/.test(c)) return c;
+    // 只有一段值：B 站 SESSDATA 长这样「xxxx%2Cxxxx%2Cxxxx*xx」，带 %2C 和逗号，没有等号
+    if (!c.includes('=') && c.length >= 20) return 'SESSDATA=' + c;
+    return c;
   }
 
   _saveBili() {
@@ -1227,6 +1245,8 @@ class Store {
       cookieDays: days,
       cookieStale: !!(b.cookie && days >= 25),
       hostUid: b.hostUid,
+      uname: b.uname,
+      guest: biliIdentity.status(),
       permAck: b.permAck,
       lastTest: b.lastTest,
       applied: this.whitelist.people.filter((p) => p.note === '报名').length,
@@ -2672,19 +2692,27 @@ class Store {
             B.roomId = r;
           }
           if (args.cookie != null) {
-            let c = String(args.cookie || '').trim();
-            c = c.replace(/^cookie\s*:\s*/i, '').replace(/[\r\n]+/g, ' ').trim();
+            const c = this._normalizeCookie(args.cookie);
             if (c && !/SESSDATA=/.test(c)) return { ok: false, error: '这段里没有 SESSDATA，确认一下粘的是不是 cookie' };
             B.cookie = c.slice(0, 4000);
             B.cookieAt = c ? Date.now() : 0;
             const m = c.match(/DedeUserID=(\d+)/);
             if (m) B.hostUid = m[1];
+            if (!c) B.uname = '';
           }
+          if (args.uname != null) B.uname = String(args.uname).slice(0, 30);
           if (args.hostUid != null) B.hostUid = String(args.hostUid).replace(/\D/g, '').slice(0, 20);
           this._saveBili();
           if (B.hostUid) this._ensureHost();
+          // 常驻接收正开着的话，换了登录态得拿新的重连一次，
+          // 否则光存了 cookie，桥上跑的仍是旧的游客身份，主持人会以为没生效
+          let restarted = false;
+          if (this.bridge && B.roomId && this.bridge.state !== 'idle') {
+            this.bridge.start({ roomId: B.roomId, cookie: B.cookie });
+            restarted = true;
+          }
           this.touch();
-          return { ok: true, bili: this.biliView() };
+          return { ok: true, bili: this.biliView(), restarted };
         }
         if (args.action === 'ack') {
           B.permAck = args.on !== false;
@@ -2701,6 +2729,7 @@ class Store {
             this._savePolicy();
           }
           B.hostUid = '';
+          B.uname = '';
           this._saveBili();
           this.touch();
           return { ok: true, bili: this.biliView() };

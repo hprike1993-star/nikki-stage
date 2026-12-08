@@ -13,6 +13,7 @@
  */
 const { signedQuery, get, parseFrame, encode } = require('./bili_test');
 const { connectWS } = require('./wsraw');
+const identity = require('./bili_identity');
 
 const HEARTBEAT_MS = 30 * 1000;
 const AUTH_TIMEOUT_MS = 8000;
@@ -117,8 +118,13 @@ class DanmakuBridge {
     let host = 'broadcastlv.chat.bilibili.com';
     let port = 443;
     let uid = 0;
+    let cookie = this.cookie;
     try {
-      const init = await get('https://api.live.bilibili.com/room/v1/Room/room_init?id=' + this.roomId, this.cookie);
+      // 用户 cookie 缺的 buvid / bili_ticket 用游客身份补上，身份稳定了才不容易被 -352 和踢
+      cookie = await identity.effective(this.cookie);
+    } catch (e) { /* 拿不到就按原样连 */ }
+    try {
+      const init = await get('https://api.live.bilibili.com/room/v1/Room/room_init?id=' + this.roomId, cookie);
       if (!init || init.code !== 0) {
         throw new Error('房间号查不到：' + ((init && init.message) || '可能填错了'));
       }
@@ -126,8 +132,8 @@ class DanmakuBridge {
       this.stats.roomReal = String(real);
       this.stats.live = init.data.live_status === 1;
 
-      const q = await signedQuery({ id: real, type: 0 }, this.cookie);
-      const dm = await get('https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?' + q, this.cookie);
+      const q = await signedQuery({ id: real, type: 0 }, cookie);
+      const dm = await get('https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?' + q, cookie);
       if (!dm || dm.code !== 0) {
         const code = dm && dm.code;
         throw new Error((code === -352 || code === -101)
@@ -143,10 +149,10 @@ class DanmakuBridge {
       return;
     }
     if (!this.roomId) return;   // 拿凭证期间被 stop 了
-    this._open(real, host, port, token, uid);
+    this._open(real, host, port, token, uid, identity.buvidOf(cookie));
   }
 
-  _open(real, host, port, token, uid) {
+  _open(real, host, port, token, uid, buvid) {
     let ws;
     try {
       ws = connectWS(host, port, '/sub');
@@ -160,6 +166,7 @@ class DanmakuBridge {
       if (this.ws !== ws) return;
       ws.send(encode(7, JSON.stringify({
         uid: uid || 0, roomid: real, protover: 3, platform: 'web', type: 2, key: token,
+        buvid: buvid || '',
       })));
       ws.send(encode(2, ''));
       // 8 秒没回执 = 被限流，别再干等

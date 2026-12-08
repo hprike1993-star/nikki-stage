@@ -216,19 +216,37 @@
       </div>
 
       <div class="gpanel" data-panel="1">
-        <p class="gd">登录态决定这条连接稳不稳。匿名连是游客身份，人多的时候会被优先踢掉。</p>
-        <ol class="gol">
-          <li>用开播的那个账号，在跑程序的这台电脑上，Chrome 里正常登录一次 B 站</li>
-          <li>按 F12 打开开发者工具，切到「应用 / Application」，左边找「Cookie」，点 bilibili.com</li>
-          <li>把整行 cookie 复制出来，粘到下面的框里（要能看到 SESSDATA 那一段）</li>
-        </ol>
-        <textarea id="biliCookie" rows="3" placeholder="SESSDATA=xxxx; bili_jct=xxxx; DedeUserID=xxxx; ..."></textarea>
+        <p class="gd">登录态决定这条连接稳不稳。匿名连是游客身份，人多的时候会被优先踢掉。用开播的那个账号扫一下码就行，不用碰 cookie。</p>
         <div class="row gap">
-          <button class="primary" id="biliCookieSave">保存 cookie</button>
+          <button class="primary" id="biliQr">扫码登录</button>
+          <button class="ghost" id="biliQrManual">还是手动粘 cookie</button>
           <button class="ghost" id="biliCookieClear">清掉已存的</button>
           <span class="hint" id="biliCookieMeta">只存在这台机器上</span>
         </div>
-        <p class="gd dim">cookie 里带 DedeUserID，我会顺手把主播自己加进白名单，他自己发的不受名单限制。</p>
+        <div class="qrbox hide" id="biliQrBox">
+          <div class="qrcode" id="biliQrImg"></div>
+          <div class="qrside">
+            <p class="qrst" id="biliQrState">正在要二维码…</p>
+            <p class="gd dim">手机 B 站 App → 右上角扫一扫 → 扫左边 → 手机上点「确认登录」。一米之内、屏幕别反光。</p>
+            <div class="row gap">
+              <button class="ghost" id="biliQrRefresh">换一张</button>
+              <button class="ghost" id="biliQrHide">收起</button>
+            </div>
+          </div>
+        </div>
+        <div class="paste hide" id="biliCookiePaste">
+          <ol class="gol">
+            <li>用开播的那个账号，在跑程序的这台电脑上，Chrome 里正常登录一次 B 站</li>
+            <li>按 F12 打开开发者工具，切到「应用 / Application」，左边找「Cookie」，点 bilibili.com</li>
+            <li>把整行 cookie 复制出来，粘到下面的框里（要能看到 SESSDATA 那一段）</li>
+          </ol>
+          <textarea id="biliCookie" rows="3" placeholder="SESSDATA=xxxx; bili_jct=xxxx; DedeUserID=xxxx; ..."></textarea>
+          <div class="row gap">
+            <button class="primary" id="biliCookieSave">保存 cookie</button>
+            <span class="hint">只填 SESSDATA 那一段也认</span>
+          </div>
+        </div>
+        <p class="gd dim">登录态里带 DedeUserID，我会顺手把主播自己加进白名单，他自己发的不受名单限制。</p>
       </div>
 
       <div class="gpanel" data-panel="2">
@@ -784,6 +802,7 @@
 <footer class="foot">
   <span id="toast"></span>
 </footer>
+<script src="/assets/vendor/qrcode.js?v=__V__"></script>
 <script src="/assets/control.js?v=__V__"></script>
 </body>
 </html>

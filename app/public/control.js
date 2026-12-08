@@ -1878,6 +1878,8 @@ function setGuideStep(i) {
   guideStep = i;
   document.querySelectorAll('.gpanel').forEach((p) => p.classList.toggle('on', Number(p.dataset.panel) === i));
   document.querySelectorAll('#biliSteps .stp').forEach((s, k) => s.classList.toggle('on', k === i));
+  // 人已经切到别的步骤了，二维码就别在后台一直轮询
+  if (i !== 1 && typeof qrHide === 'function' && $('biliQrBox') && !$('biliQrBox').classList.contains('hide')) qrHide();
 }
 
 document.querySelectorAll('#biliSteps .stp').forEach((b) => {
@@ -1895,7 +1897,9 @@ function renderBili(b) {
   if (!b) return;
   $('stpRoom').textContent = b.roomId ? '房间 ' + b.roomId : '未填';
   $('lvRoom').textContent = b.roomId ? '房间 ' + b.roomId : '未填，先去下面填房间号';
-  $('stpCookie').textContent = b.hasCookie ? '已存 ' + b.cookieLen + ' 字节' : '未保存';
+  $('stpCookie').textContent = b.hasCookie
+    ? (b.uname ? '已登录 ' + b.uname.slice(0, 8) : '已存登录态')
+    : '未保存';
   $('stpPerm').textContent = b.permAck ? '已确认' : '未确认';
   $('stpUid').textContent = b.applied ? '已导入 ' + b.applied + ' 人' : '未导入';
 
@@ -1909,10 +1913,10 @@ function renderBili(b) {
     : '还差 ' + done.filter((x) => !x).length + ' 步';
 
   $('biliCookieMeta').textContent = b.hasCookie
-    ? '已保存 ' + b.cookieLen + ' 字节'
+    ? (b.uname ? '当前登录 ' + b.uname + ' · ' : '已保存 ') + b.cookieLen + ' 字节'
       + (b.cookieDays ? ` · 存了 ${b.cookieDays} 天` + (b.cookieStale ? '，建议重登一次' : '') : '')
       + (b.hostUid ? ' · 主播 uid ' + b.hostUid : '')
-    : '只存在这台机器上，不进版本快照';
+    : (b.guest && b.guest.guestReady ? '只存在这台机器上，游客身份已就绪' : '只存在这台机器上，不进版本快照');
 
   const ack = $('biliPermAck');
   if (document.activeElement !== ack) ack.checked = !!b.permAck;
@@ -2039,6 +2043,153 @@ $('biliCookieClear').addEventListener('click', async () => {
   const r = await send('bili', { action: 'clear_cookie' });
   if (r && r.ok) toast('已清掉');
 });
+
+/* ---------- 扫码登录 ----------
+ * 为什么有这条路：SESSDATA 是 HttpOnly，从页面里读不到，让主持人开 F12 翻 Cookie 太难为人。
+ * 走官方扫码流程：要二维码 → 手机 App 扫 → 手机上点确认 → 后端直接拿到 cookie 存进 store。
+ * 前端只管画码和轮询，拿到 ok 就收工，状态推送会把界面刷好。
+ */
+let qrKey = '';
+let qrTimer = null;
+let qrTries = 0;
+
+function qrStop() {
+  if (qrTimer) { clearTimeout(qrTimer); qrTimer = null; }
+  qrKey = '';
+}
+
+function qrSay(txt, cls) {
+  const el = $('biliQrState');
+  if (!el) return;
+  el.textContent = txt;
+  el.classList.remove('ok', 'bad');
+  if (cls) el.classList.add(cls);
+}
+
+/**
+ * 画二维码。
+ * vendor/qrcode.js 是 Kazuhiko Arase 那套核心库（只算格子，不画 DOM），
+ * 全局暴露的是 qrcode(版本号, 纠错级别) 这个工厂，不是「new QRCode(el, opts)」那种封装。
+ * 版本号给 0 让它自己挑；格子自己拼成一条 SVG path，跟着容器缩放，扫码时边缘最清楚。
+ */
+function qrDraw(text) {
+  const box = $('biliQrImg');
+  box.innerHTML = '';
+  if (typeof qrcode !== 'function') {
+    box.innerHTML = '<div class="wait">二维码组件没加载出来<br />按 Ctrl+F5 刷一下页面</div>';
+    return false;
+  }
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    const quiet = 2;     // 留白太少扫不出来
+    let d = '';
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c < n; c += 1) {
+        if (qr.isDark(r, c)) d += 'M' + (c + quiet) + ' ' + (r + quiet) + 'h1v1h-1z';
+      }
+    }
+    const side = n + quiet * 2;
+    box.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + side + ' ' + side + '" '
+      + 'width="100%" height="100%" shape-rendering="crispEdges">'
+      + '<rect width="100%" height="100%" fill="#ffffff" />'
+      + '<path d="' + d + '" fill="#000000" /></svg>';
+    return true;
+  } catch (e) {
+    box.innerHTML = '<div class="wait">二维码画不出来：' + (e.message || '文字太长') + '</div>';
+    return false;
+  }
+}
+
+function qrHide() {
+  qrStop();
+  $('biliQrBox').classList.add('hide');
+  $('biliQrImg').innerHTML = '';
+}
+
+async function qrStart() {
+  qrStop();
+  $('biliQrBox').classList.remove('hide');
+  $('biliQrImg').innerHTML = '<div class="wait">正在要二维码…</div>';
+  qrSay('正在要二维码…');
+  qrTries = 0;
+  let j = null;
+  try {
+    const r = await fetch('/api/bili/qr/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: TOKEN }),
+    });
+    j = await r.json();
+  } catch (e) {
+    qrSay('要二维码的时候网络断了：' + e.message, 'bad');
+    $('biliQrImg').innerHTML = '';
+    return;
+  }
+  if (!j || !j.ok || !j.url) {
+    qrSay((j && (j.error || j.message)) || '要不到二维码，看看这台机器能不能上 B 站', 'bad');
+    $('biliQrImg').innerHTML = '';
+    return;
+  }
+  if (!qrDraw(j.url)) { qrSay('二维码画不出来，刷新页面再试', 'bad'); return; }
+  qrKey = j.key;
+  qrSay('等手机扫码');
+  qrTimer = setTimeout(qrPoll, 1200);
+}
+
+async function qrPoll() {
+  qrTimer = null;
+  if (!qrKey) return;
+  qrTries += 1;
+  // 后端二维码本身三分钟过期，这里多等一会儿只是为了不漏掉最后一次轮询
+  if (qrTries > 100) { qrSay('等了三分多钟没扫，二维码过期了，点「换一张」', 'bad'); qrStop(); return; }
+  let j = null;
+  try {
+    const r = await fetch('/api/bili/qr/poll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: qrKey, token: TOKEN }),
+    });
+    j = await r.json();
+  } catch (e) {
+    // 网络抖一下不该把整个流程废掉，下一轮接着问
+    qrTimer = setTimeout(qrPoll, 2500);
+    return;
+  }
+  if (j && j.status === 'ok') {
+    qrStop();
+    qrSay('登录成功' + (j.uname ? '，当前账号 ' + j.uname : ''), 'ok');
+    $('biliQrImg').innerHTML = '<div class="wait">已登录<br />手机上可以关掉了</div>';
+    toast('B 站登录成功' + (j.uname ? '：' + j.uname : ''));
+    setTimeout(() => { if (!qrKey) qrHide(); }, 2200);
+    return;
+  }
+  if (j && j.status === 'scan') {
+    qrSay('扫到了，在手机上点一下「确认登录」');
+  } else if (j && j.status === 'expired') {
+    qrStop();
+    qrSay('二维码过期了，点「换一张」重新要一个', 'bad');
+    return;
+  } else if (j && j.status === 'error') {
+    qrStop();
+    qrSay(j.message || '查询扫码结果失败，重新来一次', 'bad');
+    return;
+  }
+  qrTimer = setTimeout(qrPoll, 2000);
+}
+
+$('biliQr').addEventListener('click', qrStart);
+$('biliQrRefresh').addEventListener('click', qrStart);
+$('biliQrHide').addEventListener('click', qrHide);
+$('biliQrManual').addEventListener('click', () => {
+  const box = $('biliCookiePaste');
+  box.classList.toggle('hide');
+  $('biliQrManual').textContent = box.classList.contains('hide') ? '还是手动粘 cookie' : '收起手动粘贴';
+});
+// 页面关掉或刷新时别留着轮询
+window.addEventListener('beforeunload', qrStop);
 
 $('biliPermAck').addEventListener('change', async (e) => {
   const r = await send('bili', { action: 'ack', on: e.target.checked });

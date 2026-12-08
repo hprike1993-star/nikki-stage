@@ -37,9 +37,13 @@ const MIME = {
 };
 
 const biliTest = require('../tools/bili_test');
+const biliIdentity = require('../tools/bili_identity');
+const biliLogin = require('../tools/bili_login');
 const { DanmakuBridge } = require('../tools/bili_bridge');
 const backup = require('../tools/backup');
 const store = new Store({ root: ROOT });
+// 游客身份（buvid / bili_ticket）缓存在 data 里，重启接着用
+biliIdentity.load(path.join(ROOT, 'data', 'bili_guest.json'));
 
 // ---------- B 站弹幕常驻桥 ----------
 // 连接、重连、心跳都归它；这里只负责把收到的弹幕交给 store（走白名单和敏感词），
@@ -443,6 +447,44 @@ async function handle(req, res) {
       return sendJson(res, 200, r);
     } catch (e) {
       return sendJson(res, 200, { ok: false, step: 'connect', message: '自检崩了：' + e.message });
+    }
+  }
+
+  // 扫码登录：生成二维码（控制台画出来，手机 App 扫）
+  if (method === 'POST' && p === '/api/bili/qr/start') {
+    // 每要一次都要去 B 站开一张码，别让脚本一秒钟刷一百张
+    if (tooBusy('qstart', req, 15, 60000)) return sendJson(res, 429, { ok: false, error: '要码太勤了，等一分钟再试' });
+    const body = await readBody(req);
+    const tokenOk = isLocal(req) || (body && body.token === CONTROL_TOKEN);
+    if (!tokenOk) return sendJson(res, 403, { ok: false, error: '没有控制权限' });
+    try {
+      const q = await biliLogin.start();
+      return sendJson(res, 200, { ok: true, url: q.url, key: q.key });
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, error: e.message });
+    }
+  }
+
+  // 扫码登录：轮询结果，成功就直接把 cookie 存进 store
+  if (method === 'POST' && p === '/api/bili/qr/poll') {
+    // 正常两秒问一次，一分钟三十来次；给到九十，多开几个页面也不会被误伤
+    if (tooBusy('qpoll', req, 90, 60000)) return sendJson(res, 429, { ok: false, status: 'error', error: '查得太勤了，慢一点' });
+    const body = await readBody(req);
+    const tokenOk = isLocal(req) || (body && body.token === CONTROL_TOKEN);
+    if (!tokenOk) return sendJson(res, 403, { ok: false, error: '没有控制权限' });
+    if (!body || !body.key) return sendJson(res, 400, { ok: false, error: '缺二维码 key' });
+    try {
+      const r = await biliLogin.poll(String(body.key));
+      if (r.status === 'ok') {
+        const cmd = store.command('bili', { action: 'set', cookie: r.cookie, uname: r.uname, hostUid: r.uid });
+        // cookie 已经存进 store 了，不用再回给浏览器，少一处明文的凭证
+        const out = Object.assign({}, r);
+        delete out.cookie;
+        return sendJson(res, 200, Object.assign({ ok: true }, out, { bili: cmd.bili }));
+      }
+      return sendJson(res, 200, Object.assign({ ok: true }, r));
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, status: 'error', message: e.message });
     }
   }
 
