@@ -537,12 +537,9 @@
         <span class="lbl">秒</span>
         <span class="lbl" style="margin-left:10px">切换方式</span>
         <select class="q-sel" id="mtAnim" style="flex:0 0 auto;min-width:132px">
-          <option value="lr">从左往右</option>
-          <option value="rl">从右往左</option>
-          <option value="tb">从上往下</option>
-          <option value="bt">从下往上</option>
-          <option value="fade">淡入淡出</option>
-          <option value="zoom">缩放推近</option>
+          <option value="fade">淡入</option>
+          <option value="blinds">百叶窗</option>
+          <option value="rise">上浮</option>
         </select>
         <span class="lbl" style="margin-left:10px">每人票数</span>
         <input type="number" id="mtPerVote" min="1" max="20" style="width:76px;flex:0 0 auto" />
@@ -573,10 +570,12 @@
         <button class="primary" id="mtVoteOpen">开始投票</button>
         <button class="ghost" id="mtVoteClose">结束并统计</button>
         <button class="primary" id="mtNextRound">落定晋级 · 下一轮</button>
+        <button class="ghost" id="mtAward">颁奖画面</button>
         <span class="grow"></span>
         <button class="ghost" id="mtExportRound">导出本轮投票</button>
         <button class="ghost" id="mtExportAll">导出整场存档</button>
       </div>
+      <div class="hint" id="mtAwardMeta">赛程走完会自动切到颁奖画面（冠军一个人一屏，出了前三甲就摆成领奖台）。想再放一遍或回到得分墙，点上面那个按钮。</div>
       <div class="row gap">
         <span class="grow"></span>
         <button class="ghost" id="mtSort">得分墙：票多在前</button>
@@ -823,6 +822,7 @@
       <p class="gd">投票时观众在大屏前发作品编号，一条里能写多个。「每人票数」管一个人一轮能投几票；「同一作品可重复投」打开后，手里几票能全堆给同一个作品，关着时同一个人对同一个作品只算一票。</p>
       <p class="gd">「白名单筛选」打开后只有白名单里的人算票，名单外单独记数不占配额。0 票的作品不晋级，名额空着也不补。</p>
       <p class="gd">每轮点「结束并统计」都会自动存一份投票存档，赛后点「导出本轮投票」或「导出整场存档」下载 CSV 公示，上半张是名次、下半张是谁投了哪些编号。整场清空要再点一次复核按钮，存档不会被删。</p>
+      <p class="gd">最后一轮落定、冠军出来那一刻，大屏自动切到颁奖画面：冠军一个人一屏，出了前三甲就摆成领奖台。想回去看完整名次点「回到得分墙」，再点一次「颁奖画面」入场会重放。换作品的入场动画就三种：淡入 / 百叶窗 / 上浮。</p>
     </div>
 
     <div class="card">

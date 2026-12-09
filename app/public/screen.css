@@ -648,11 +648,13 @@ body.blackout .dm-layer { visibility: hidden !important; }
   text-shadow:
     -5px -5px 0 #1a0b1e, 5px -5px 0 #1a0b1e, -5px 5px 0 #1a0b1e, 5px 5px 0 #1a0b1e,
     0 0 70px rgba(245, 169, 196, 0.7);
-  animation: mtNoPop 900ms cubic-bezier(0.2, 0.9, 0.24, 1) both;
 }
+/* 弹跳挂在 .on 上：每次换作品先把 class 摘掉再挂回去，动画才会从头播，
+   挂在 span 上就只有开场第一次会动 */
+.mt-nocard.on span { animation: mtNoPop 720ms cubic-bezier(0.2, 0.9, 0.24, 1) both; }
 @keyframes mtNoPop {
-  0% { transform: scale(0.82); opacity: 0; }
-  40% { transform: scale(1.04); opacity: 1; }
+  0% { transform: scale(0.86); opacity: 0.2; }
+  55% { transform: scale(1.03); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
 
@@ -662,10 +664,10 @@ body.blackout .dm-layer { visibility: hidden !important; }
   display: flex; align-items: center; justify-content: center;
   /* 四周留出编号牌、作品名和顶部标题的位置 */
   padding: 104px 96px 132px;
+  /* 收起来不过渡：上一件必须一帧都不留在屏上，编号卡才不会压在旧图上 */
   opacity: 0; visibility: hidden;
-  transition: opacity 260ms ease, visibility 0s linear 260ms;
 }
-.mt-stage.on { opacity: 1; visibility: visible; transition: opacity 260ms ease, visibility 0s; }
+.mt-stage.on { opacity: 1; visibility: visible; transition: opacity 140ms ease; }
 .mt-img, .mt-vid {
   /* 素材本身大小差很多（手机竖图、几百像素的短片都可能有），
      一律铺满可用区域再等比缩放：小图放大，大图缩小，别在大屏上留一小块 */
@@ -674,24 +676,32 @@ body.blackout .dm-layer { visibility: hidden !important; }
   display: none;
 }
 .mt-img.on, .mt-vid.on { display: block; }
-.mt-stage.play[data-anim="lr"] .mt-img.on,
-.mt-stage.play[data-anim="lr"] .mt-vid.on { animation: mtInLr 680ms cubic-bezier(0.22, 0.72, 0.24, 1) both; }
-.mt-stage.play[data-anim="rl"] .mt-img.on,
-.mt-stage.play[data-anim="rl"] .mt-vid.on { animation: mtInRl 680ms cubic-bezier(0.22, 0.72, 0.24, 1) both; }
-.mt-stage.play[data-anim="tb"] .mt-img.on,
-.mt-stage.play[data-anim="tb"] .mt-vid.on { animation: mtInTb 680ms cubic-bezier(0.22, 0.72, 0.24, 1) both; }
-.mt-stage.play[data-anim="bt"] .mt-img.on,
-.mt-stage.play[data-anim="bt"] .mt-vid.on { animation: mtInBt 680ms cubic-bezier(0.22, 0.72, 0.24, 1) both; }
-.mt-stage.play[data-anim="fade"] .mt-img.on,
-.mt-stage.play[data-anim="fade"] .mt-vid.on { animation: mtInFade 720ms ease both; }
-.mt-stage.play[data-anim="zoom"] .mt-img.on,
-.mt-stage.play[data-anim="zoom"] .mt-vid.on { animation: mtInZoom 760ms cubic-bezier(0.2, 0.8, 0.22, 1) both; }
-@keyframes mtInLr { from { transform: translateX(-190px) scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes mtInRl { from { transform: translateX(190px) scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes mtInTb { from { transform: translateY(-170px) scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes mtInBt { from { transform: translateY(170px) scale(0.96); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* 入场动画只剩三种，都靠 .on 触发（加 class 就播，不额外挂 .play 类）。
+   fade 淡入 / rise 上浮 / blinds 百叶窗（百叶窗是下面那排竖条收起来，不在这里） */
+.mt-stage.on[data-anim="fade"] .mt-img.on,
+.mt-stage.on[data-anim="fade"] .mt-vid.on { animation: mtInFade 520ms ease both; }
+.mt-stage.on[data-anim="rise"] .mt-img.on,
+.mt-stage.on[data-anim="rise"] .mt-vid.on { animation: mtInRise 600ms cubic-bezier(0.22, 0.72, 0.24, 1) both; }
 @keyframes mtInFade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes mtInZoom { from { transform: scale(1.1); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes mtInRise { from { transform: translateY(34px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* 百叶窗：10 道竖条盖在画面上，点亮时自上而下逐条收起来。
+   用条子收而不是拿蒙版做（mask 在小机器上重绘太贵，条子只动 transform）。
+   条子的位置和 --i 由 screen.js 建骨架时写好，这里只管动画 */
+.mt-blinds { position: absolute; inset: 0; z-index: 6; pointer-events: none; display: none; }
+.mt-stage[data-anim="blinds"] .mt-blinds { display: block; }
+.mt-blinds i {
+  position: absolute; left: 0; right: 0;
+  background: #0b0510;
+  transform-origin: top center;
+}
+.mt-stage.on[data-anim="blinds"] .mt-blinds i {
+  animation: mtBlindOpen 460ms cubic-bezier(0.32, 0.7, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 34ms);
+}
+@keyframes mtBlindOpen { from { transform: scaleY(1); } to { transform: scaleY(0); } }
+
 
 /* 编号牌：视频播起来也压在上面，描边保证任何画面都看得清 */
 .mt-badge {
@@ -802,6 +812,82 @@ body.blackout .dm-layer { visibility: hidden !important; }
   text-shadow: 0 0 34px rgba(245, 169, 196, 0.55), -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
 }
 .mt-vote-how { font-size: 22px; letter-spacing: 0.06em; color: var(--ink-soft); }
+
+/* 颁奖画面：冠军 / 前三甲单独一屏。
+   得分墙是一百张卡片在滚，颁奖得安静下来：压黑底、只留三个人、金光照着冠军 */
+.mt-award {
+  position: absolute; inset: 0; z-index: 9;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px; padding: 84px 80px 72px;
+  opacity: 0; visibility: hidden;
+  background:
+    radial-gradient(58% 52% at 50% 44%, rgba(245, 169, 196, 0.16), transparent 72%),
+    radial-gradient(52% 38% at 50% 104%, rgba(255, 208, 130, 0.14), transparent 72%),
+    rgba(9, 4, 13, 0.94);
+}
+.mt-award.on { opacity: 1; visibility: visible; transition: opacity 260ms ease; }
+.mt-award-kicker {
+  font-size: 22px; letter-spacing: 0.44em; color: #f3c76a; opacity: 0.92;
+  text-shadow: 0 0 26px rgba(243, 199, 106, 0.45);
+}
+.mt-award-row { display: flex; align-items: flex-end; justify-content: center; gap: 40px; }
+.mt-am-card {
+  position: relative; width: 322px;
+  display: flex; flex-direction: column; gap: 10px;
+  opacity: 0;
+}
+/* 冠军先出来，二三名随后。用 r1/r2/r3 排延迟，DOM 里是按领奖台位置排的，不能用 nth-child */
+.mt-award.on .mt-am-card { animation: mtAmIn 620ms cubic-bezier(0.2, 0.82, 0.26, 1) both; }
+.mt-award.on .mt-am-card.r1 { animation-delay: 60ms; }
+.mt-award.on .mt-am-card.r2 { animation-delay: 240ms; }
+.mt-award.on .mt-am-card.r3 { animation-delay: 360ms; }
+@keyframes mtAmIn { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.mt-am-pic {
+  height: 372px; border-radius: 18px;
+  background-color: rgba(30, 16, 34, 0.8);
+  background-size: cover; background-position: center top;
+  border: 2px solid rgba(245, 169, 196, 0.22);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+.mt-am-pic.blank {
+  background-image:
+    linear-gradient(135deg, rgba(245, 169, 196, 0.16), rgba(140, 110, 200, 0.16)),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.05) 0 10px, transparent 10px 20px);
+}
+/* 领奖台高度：冠军最高、居中、更宽，二三名矮一截（对齐是 flex-end，脚下齐平） */
+.mt-am-card.r1 { width: 420px; }
+.mt-am-card.r1 .mt-am-pic { height: 520px; border-color: rgba(243, 199, 106, 0.66); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 52px rgba(243, 199, 106, 0.3); }
+.mt-am-card.r2 .mt-am-pic { border-color: rgba(207, 214, 226, 0.5); }
+.mt-am-card.r3 .mt-am-pic { border-color: rgba(217, 154, 108, 0.5); }
+
+.mt-am-rank {
+  position: absolute; left: 14px; top: 14px; z-index: 2;
+  width: 54px; height: 54px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 30px; font-weight: 800; color: #1a0b1e;
+  background: #cfd6e2; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.mt-am-card.r1 .mt-am-rank { background: #f3c76a; width: 64px; height: 64px; font-size: 36px; }
+.mt-am-card.r3 .mt-am-rank { background: #d99a6c; }
+
+.mt-am-no {
+  font-size: 38px; font-weight: 800; letter-spacing: 0.06em;
+  color: #fff; font-variant-numeric: tabular-nums;
+  text-shadow: -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
+}
+/* 冠军的图片更大、名字用金色，但字号跟二三名一样大：
+   字大一号会把文字块撑高，flex-end 对齐时图片底边就错开了，领奖台看着是歪的 */
+.mt-am-card.r1 .mt-am-no { font-size: 38px; color: #f3c76a; }
+.mt-am-name {
+  font-size: 30px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
+}
+.mt-am-card.r1 .mt-am-name { font-size: 30px; }
+.mt-am-vote { font-size: 22px; color: var(--ink-soft); }
+.mt-am-vote b { font-size: 32px; color: var(--pink); font-variant-numeric: tabular-nums; }
+.mt-am-card.r1 .mt-am-vote b { font-size: 32px; color: #f3c76a; }
+.mt-award-sub { font-size: 26px; letter-spacing: 0.08em; color: var(--ink-soft); }
 
 /* 还没开始 */
 .mt-empty {

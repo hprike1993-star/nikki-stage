@@ -29,9 +29,12 @@ const PROGRAM_KINDS = ['standby', 'danmaku', 'live', 'image', 'mv', 'music', 'pp
 const SCENES = ['standby', 'danmaku', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'live', 'black', 'match'];
 
 // 搭配赛：一项比赛一个文件夹，文件夹里每张图 / 每个视频就是一个参赛作品
-const MATCH_ANIMS = ['lr', 'rl', 'tb', 'bt', 'fade', 'zoom'];
+// 入场动画只留三种简单好控的：淡入 / 百叶窗 / 上浮。
+// 以前那套左右上下平移在大屏上容易和编号卡的时序打架，砍掉
+const MATCH_ANIMS = ['fade', 'blinds', 'rise'];
+const MATCH_ANIM_ALIAS = { lr: 'fade', rl: 'fade', tb: 'rise', bt: 'rise', zoom: 'fade' };
 const MATCH_KINDS = ['photo', 'video'];
-const MATCH_PHASES = ['idle', 'prep', 'showing', 'wall', 'voting', 'result'];
+const MATCH_PHASES = ['idle', 'prep', 'showing', 'wall', 'voting', 'result', 'award'];
 const KIND_DEFAULT_TITLE = {
   standby: '待机', danmaku: '弹幕墙', live: '线上分会场', image: '图片轮播',
   mv: '影像', music: '音乐', ppt: 'PPT', draw: '抽奖', vote: '投票', quiz: '竞猜',
@@ -247,12 +250,14 @@ class Store {
         onlyWl: false,        // 只让白名单里的人投票（默认关，现场临时开）
         allowRepeat: false,   // 同一个人能不能把几票都投给同一个作品（默认不能）
         hold: 8,              // 每张图展示几秒
-        anim: 'lr',           // 切换方向：lr 左进 / rl 右进 / tb 上进 / bt 下进 / fade / zoom
+        anim: 'fade',         // 入场：fade 淡入 / blinds 百叶窗 / rise 上浮
         works: [],            // [{no, name, file, cover, alive, votes}]，file 是文件夹内的相对路径
         total: 0,             // 这个文件夹里认到的作品数
-        phase: 'idle',
+        phase: 'idle',        // idle / prep / showing / wall / voting / result / award（颁奖画面）
         showAt: -1,           // 展示游标：本轮候选里的第几个
         showNo: 0,            // 正在展示的参赛编号
+        podium: [],           // 赛程走完后总排名前三 [{no, name, votes, cover, rank}]，颁奖画面用
+        awardAt: 0,           // 颁奖画面是什么时候亮起来的，大屏拿它当签名重播动画
         vote: {
           open: false, closesAt: 0, remain: 0,
           total: 0, ballots: 0,
@@ -424,7 +429,7 @@ class Store {
     M.total = M.works.length;
     // 文件夹换了或者还没整备过，就退回没开始的状态
     if (M.phase === 'idle' || M.works.some((w) => !w.no)) {
-      if (M.phase === 'showing' || M.phase === 'voting' || M.phase === 'wall') M.phase = 'idle';
+      if (M.phase === 'showing' || M.phase === 'voting' || M.phase === 'wall' || M.phase === 'award') M.phase = 'idle';
     }
     if (!silent) { this._save(); this.touch(); }
     return { ok: true, count: M.works.length };
@@ -701,6 +706,7 @@ class Store {
     if (!M.runId || M.round === 0) M.runId = this._matchNewRunId();
     this._matchResetVotes();
     M.finished = false;
+    M.podium = [];
     M.phase = 'showing';
     M.showAt = 0;
     M.showNo = this._matchAlive()[0].no;
@@ -750,7 +756,7 @@ class Store {
    */
   _matchVoteOpen(secs) {
     const M = this.state.match;
-    if (M.phase !== 'wall' && M.phase !== 'result') return { ok: false, error: '还没到投票这一步，先让大家看完作品' };
+    if (M.phase !== 'wall' && M.phase !== 'result' && M.phase !== 'award') return { ok: false, error: '还没到投票这一步，先让大家看完作品' };
     this._matchResetVotes();
     const n = Math.max(1, Math.min(20, Number(M.perVote) || 1));
     M.perVote = n;
@@ -813,11 +819,20 @@ class Store {
     const last = M.round >= M.rounds.length - 1 || winners.length <= 1;
     if (last) {
       M.finished = true;
-      M.phase = 'result';
-      M.result = winners.map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: i === 0 }));
+      // 收尾这一轮的名次得整份留着：冠军、亚军、季军都在里头，
+      // 以前只留晋级的那个，得分墙最后一屏就剩一张卡，颁奖画面也没数据可用
+      M.result = alive.map((w, i) => ({
+        no: w.no, name: w.name, votes: w.votes, cover: w.cover,
+        next: w.votes > 0 && i < 3,
+      }));
+      // 前三甲只从有票的里面取：0 票的不上台，这是跟晋级规则同一套
+      M.podium = M.result.filter((w) => w.votes > 0).slice(0, 3)
+        .map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, rank: i + 1 }));
+      // 冠军出来这一刻就是颁奖那一刻：直接切成颁奖画面，主持人再点「得分墙」才回去看名次
+      M.phase = M.podium.length ? 'award' : 'result';
       M.note = winners.length === 1
-        ? '冠军：' + this._matchPad(winners[0].no) + ' ' + winners[0].name
-        : '赛程走完了，这一轮晋级 ' + winners.length + ' 个';
+        ? '冠军：' + this._matchPad(winners[0].no) + ' ' + winners[0].name + '，颁奖画面已经上屏'
+        : '赛程走完了，前三甲：' + M.podium.map((w) => this._matchPad(w.no) + ' ' + w.name).join('、');
       this._save();
       this.touch();
       return { ok: true, finished: true, match: this.matchView() };
@@ -831,6 +846,30 @@ class Store {
     M.note = '第 ' + (M.round + 1) + ' 轮开始，' + winners.length + ' 个作品晋级'
       + (winners.length < quota ? '（0 票不补位，名额空 ' + (quota - winners.length) + ' 个）' : '');
     this._save();
+    this.touch();
+    return { ok: true, match: this.matchView() };
+  }
+
+  /**
+   * 颁奖画面：赛程走完后把冠军和前三甲单独放到大屏上。
+   * 只切展示，不动票数，来回切多少次都行——主持人现场常常是「先看得分墙，再颁奖」。
+   */
+  _matchAward(on) {
+    const M = this.state.match;
+    if (on === false) {
+      if (M.phase !== 'award') return { ok: false, error: '现在没在颁奖画面上' };
+      M.phase = 'result';
+      M.note = '回到得分墙';
+      this.touch();
+      return { ok: true, match: this.matchView() };
+    }
+    if (!M.finished) return { ok: false, error: '赛程还没走完，先落定最后一轮' };
+    if (!M.podium || !M.podium.length) return { ok: false, error: '没有名次数据，先点一次「落定晋级」再颁奖' };
+    M.phase = 'award';
+    M.showAt = -1;
+    M.awardAt = Date.now();
+    const top = M.podium[0];
+    M.note = '颁奖画面 · 冠军 ' + this._matchPad(top.no) + ' ' + top.name;
     this.touch();
     return { ok: true, match: this.matchView() };
   }
@@ -922,6 +961,7 @@ class Store {
       onlyWl: !!M.onlyWl, allowRepeat: !!M.allowRepeat,
       showAt: M.showAt, showNo: M.showNo, finished: !!M.finished, note: M.note,
       sortDesc: M.sortDesc, result: M.result, history: M.history, roundLogs: M.roundLogs,
+      podium: M.podium, awardAt: M.awardAt || 0,
       aliveCount: alive.length,
       vote: Object.assign({}, M.vote, { remain: M.vote.closesAt ? Math.max(0, M.vote.closesAt - Date.now()) : 0 }),
       works: M.works.map((w) => ({ no: w.no, name: w.name, file: w.file, cover: w.cover, alive: w.alive, votes: w.votes })),
@@ -1647,7 +1687,9 @@ class Store {
           if (typeof raw.match.onlyWl === 'boolean') M.onlyWl = raw.match.onlyWl;
           if (typeof raw.match.allowRepeat === 'boolean') M.allowRepeat = raw.match.allowRepeat;
           if (raw.match.hold) M.hold = Math.max(2, Math.min(120, Math.round(Number(raw.match.hold)) || 8));
-          if (MATCH_ANIMS.includes(raw.match.anim)) M.anim = raw.match.anim;
+          // 老存档里可能还是 lr / zoom 这类已经砍掉的动画名，按别名换成现存的三种，
+          // 换不出来就退回淡入，别让大屏没动画可放
+          if (raw.match.anim) M.anim = MATCH_ANIM_ALIAS[raw.match.anim] || (MATCH_ANIMS.includes(raw.match.anim) ? raw.match.anim : 'fade');
         }
         if (raw.quiz && typeof raw.quiz === 'object') {
           const Q = this.state.quiz;
@@ -2761,6 +2803,8 @@ class Store {
             M.phase = 'idle';
             M.finished = false;
             M.showAt = -1;
+            M.podium = [];
+            M.awardAt = 0;
             M.roundLogs = this._matchLogIndex(M.folder);
             M.runId = '';
           }
@@ -2773,7 +2817,10 @@ class Store {
           if (args.onlyWl !== undefined) M.onlyWl = !!args.onlyWl;
           if (args.allowRepeat !== undefined) M.allowRepeat = !!args.allowRepeat;
           if (args.hold !== undefined) M.hold = Math.max(2, Math.min(120, Math.round(Number(args.hold)) || 8));
-          if (args.anim !== undefined && MATCH_ANIMS.includes(args.anim)) M.anim = args.anim;
+          if (args.anim !== undefined) {
+            if (MATCH_ANIMS.includes(args.anim)) M.anim = args.anim;
+            else if (MATCH_ANIM_ALIAS[args.anim]) M.anim = MATCH_ANIM_ALIAS[args.anim];
+          }
           // 只点「白名单筛选」这类单个开关时别把赛况提示盖掉，那是主持人正看着的
           if (args.rounds !== undefined || args.perVote !== undefined || args.hold !== undefined || args.anim !== undefined) {
             M.note = '赛程 ' + (M.rounds.length ? M.rounds.join(' → ') : '还没设')
@@ -2791,6 +2838,7 @@ class Store {
         if (a === 'vote_open') return this._matchVoteOpen(args.secs);
         if (a === 'vote_close') return this._matchVoteClose();
         if (a === 'next_round') return this._matchNextRound();
+        if (a === 'award') return this._matchAward(args.on !== false);
         if (a === 'stop') return this._matchStop();
         if (a === 'sort') {
           const desc = args.desc !== false;
@@ -2808,6 +2856,8 @@ class Store {
           M.finished = false;
           M.showAt = -1;
           M.showNo = 0;
+          M.podium = [];
+          M.awardAt = 0;
           M.history = [];
           M.roundLogs = [];
           M.runId = '';

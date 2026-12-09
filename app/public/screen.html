@@ -110,7 +110,7 @@
       </div>
     </section>
 
-    <!-- 场景：搭配赛（照片赛 / 视频赛）：依次展示 → 瀑布墙 → 投票 → 得分墙 -->
+    <!-- 场景：搭配赛（照片赛 / 视频赛）：依次展示 → 瀑布墙 → 投票 → 得分墙 → 颁奖画面 -->
     <section class="scene" data-scene="match">
       <div class="mt-wrap">
         <div class="mt-kicker" id="mtKicker">STYLE CONTEST</div>
@@ -124,10 +124,19 @@
           <video id="mtVid" class="mt-vid" playsinline preload="auto"></video>
           <div class="mt-badge" id="mtBadge">001</div>
           <div class="mt-cap" id="mtCap"></div>
+          <!-- 百叶窗：盖在画面上的一道道竖条，点亮时逐条收起来，露出下面那一件 -->
+          <div class="mt-blinds" id="mtBlinds" aria-hidden="true"></div>
         </div>
 
         <!-- 瀑布墙：本轮候选 / 本轮得分 -->
         <div class="mt-wall" id="mtWall"><div class="mt-wall-clip"><div class="mt-wall-track" id="mtWallIn"></div></div></div>
+
+        <!-- 颁奖画面：冠军一个人一屏，出了前三甲就摆成领奖台 -->
+        <div class="mt-award" id="mtAward">
+          <div class="mt-award-kicker" id="mtAwardKicker">CHAMPION</div>
+          <div class="mt-award-row" id="mtAwardIn"></div>
+          <div class="mt-award-sub" id="mtAwardSub"></div>
+        </div>
 
         <!-- 投票提示条 -->
         <div class="mt-vote" id="mtVote">

@@ -645,7 +645,7 @@ function renderMatchPage(M) {
 
   const phaseText = {
     idle: '没开始', prep: '整备完了', showing: '正在展示', wall: '瀑布墙',
-    voting: '投票中', result: '本轮结果',
+    voting: '投票中', result: '本轮结果', award: '颁奖画面',
   }[M.phase] || M.phase;
   $('mtMeta').textContent = (M.folder ? M.folder + ' · ' : '还没选文件夹')
     + (M.total || 0) + ' 个作品 · ' + phaseText
@@ -655,7 +655,7 @@ function renderMatchPage(M) {
   if (document.activeElement !== $('mtRounds')) $('mtRounds').value = (M.rounds || []).join(',');
   if (document.activeElement !== $('mtHold')) $('mtHold').value = M.hold || 8;
   if (document.activeElement !== $('mtPerVote')) $('mtPerVote').value = M.perVote || 1;
-  if ($('mtAnim').value !== M.anim) $('mtAnim').value = M.anim || 'lr';
+  if ($('mtAnim').value !== M.anim) $('mtAnim').value = M.anim || 'fade';
 
   const V = M.vote || {};
   mtVoteEnd = V.open && V.closesAt ? V.closesAt : 0;
@@ -687,10 +687,23 @@ function renderMatchPage(M) {
     ? (perVote > 1 ? '每人 ' + perVote + ' 票可以都投给同一个作品' : '每人只有 1 票，开了也堆不起来，先调每人票数')
     : '关着时一个人对同一个作品只能算一票';
 
+  // 颁奖：赛程走完自动上屏，按钮这时候换成「回到得分墙」，再点一次能把入场重放一遍
+  const podium = M.podium || [];
+  const awarding = M.phase === 'award';
+  $('mtAward').textContent = awarding ? '回到得分墙' : '颁奖画面';
+  $('mtAward').classList.toggle('active', awarding);
+  $('mtAward').disabled = !awarding && !(M.finished && podium.length);
+  $('mtAwardMeta').textContent = awarding
+    ? '现在大屏是颁奖画面。点上面「回到得分墙」能回去看完整名次。'
+    : (M.finished && podium.length
+      ? '这一场的' + (podium.length > 1 ? '前三甲' : '冠军') + '：'
+        + podium.map((p) => mtPad(p.no) + ' ' + (p.name || '')).join('、') + '（再点能把入场重放一遍）'
+      : '赛程走完会自动切到颁奖画面：冠军一个人一屏，出了前三甲就摆成领奖台。');
+
   // 作品清单：编号、名字、票数、还在不在场上
   const rows = (M.works || []).map((w) => {
     const on = w.alive ? '' : ' <em style="opacity:.45">已淘汰</em>';
-    const votes = (M.phase === 'voting' || M.phase === 'result') && w.alive
+    const votes = (M.phase === 'voting' || M.phase === 'result' || M.phase === 'award') && w.alive
       ? ' · <em>' + (w.votes || 0) + ' 票</em>' : '';
     return '<div class="item"><b>' + mtPad(w.no) + '</b><span>' + esc(w.name) + votes + on + '</span></div>';
   });
@@ -862,6 +875,20 @@ $('mtVoteClose').addEventListener('click', async () => {
 $('mtNextRound').addEventListener('click', async () => {
   const r = await send('match', { action: 'next_round' });
   if (r && r.ok) toast(r.finished ? (r.match.note || '赛程走完') : ('第 ' + (r.match.round + 1) + ' 轮开始'));
+});
+
+/* 颁奖画面：走完赛程后自动上屏，这个按钮负责「重放」和「回到得分墙」 */
+$('mtAward').addEventListener('click', async () => {
+  const M = (state && state.match) || {};
+  if (M.phase === 'award') {
+    const r = await send('match', { action: 'award', on: false });
+    if (r && r.ok) toast('回到得分墙');
+    return;
+  }
+  if (!M.finished) { toast('赛程还没走完，先把最后一轮落定', true); return; }
+  const r = await send('match', { action: 'award', on: true });
+  if (r && r.ok) toast('颁奖画面已经上屏');
+  else if (r && r.error) toast(r.error, true);
 });
 
 /* 整场清空：不弹系统框，出一排复核按钮，3 秒内点「确认清空」才真清。

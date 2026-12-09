@@ -50,6 +50,11 @@ const mtBadge = document.getElementById('mtBadge');
 const mtCap = document.getElementById('mtCap');
 const mtWall = document.getElementById('mtWall');
 const mtWallIn = document.getElementById('mtWallIn');
+const mtBlinds = document.getElementById('mtBlinds');
+const mtAward = document.getElementById('mtAward');
+const mtAwardKicker = document.getElementById('mtAwardKicker');
+const mtAwardIn = document.getElementById('mtAwardIn');
+const mtAwardSub = document.getElementById('mtAwardSub');
 const mtVote = document.getElementById('mtVote');
 const mtVoteT = document.getElementById('mtVoteT');
 const mtVoteHow = document.getElementById('mtVoteHow');
@@ -736,12 +741,24 @@ function spawnPetals() {
 }
 
 /* ---------- 搭配赛 ----------
-   一段比赛走完是这样：依次展示（换作品中间先亮 1 秒编号）→ 瀑布墙 → 投票 → 得分墙。
+   一段比赛走完是这样：依次展示（换作品中间先亮编号）→ 瀑布墙 → 投票 → 得分墙 → 颁奖画面。
    展示的翻页由服务端推（图片按秒数、视频按播完上报），大屏只管把当前这一个画出来。
-   每张图的入场方向由控制台选：lr 左进 / rl 右进 / tb 上进 / bt 下进 / fade / zoom。 */
+
+   时序是这套东西最容易翻车的地方：以前编号卡和画面各走各的过渡，
+   图有时比编号先出来，台下会以为这个号就是那张图。现在合成一条直线：
+     ① 先把舞台收干净（不留过渡，上一件一帧都不许露）
+     ② 编号卡立刻亮
+     ③ 等这一件的素材真能画了（图 decode、视频 canplay，最多等 1.2 秒）
+     ④ 编号卡停 0.95 秒再淡出，淡完才点亮舞台
+   每一步都带一个代数号，下一件来了就把前一件的回调全部作废。 */
 let mtSig = '';        // 现在屏上是哪个作品，没变就不重画
-let mtNoTimer = null;  // 编号卡那 1 秒
+let mtNoTimer = null;  // 编号卡这一串定时器
 let mtWallSig = '';
+let mtGen = 0;         // 展示代数：换一件就 +1，旧回调看到对不上就自己退出
+
+const MT_CARD_MS = 950;   // 编号卡停多久
+const MT_FADE_MS = 200;   // 编号卡淡出、舞台点亮的交界
+const MT_READY_MS = 1200; // 等素材就绪的上限，超了先上画面，别让大屏空着
 
 /** 作品文件 → 可访问的地址。cover 可能是 _cover/xxx.jpg，路径要分段编码 */
 function mtUrl(rel) {
@@ -789,9 +806,10 @@ function mtCard(w, mode, rank) {
 }
 
 /** 瀑布墙：内容不够一屏就复制一份，靠 CSS 循环上滚做出无缝效果 */
-function renderMatchWall(M) {
+function renderMatchWall(M, skip) {
   const mode = M.phase === 'result' ? 'score' : 'wall';
-  const showWall = M.phase === 'wall' || M.phase === 'voting' || M.phase === 'result';
+  // 颁奖画面上屏时瀑布墙让位：一屏只讲一件事，冠军的脸别被一百张卡片糊住
+  const showWall = !skip && (M.phase === 'wall' || M.phase === 'voting' || M.phase === 'result');
   if (!showWall) {
     mtWall.classList.remove('on');
     mtWallSig = '';
@@ -851,10 +869,10 @@ function renderMatchVote(M) {
 function renderMatchShow(M) {
   const on = M.phase === 'showing';
   if (!on) {
-    mtStage.classList.remove('on');
-    mtSig = '';
+    if (mtSig) { mtGen += 1; mtSig = ''; }
     clearTimeout(mtNoTimer);
     mtNoCard.classList.remove('on');
+    mtStage.classList.remove('on');
     if (!mtVid.paused) mtVid.pause();
     return;
   }
@@ -863,29 +881,71 @@ function renderMatchShow(M) {
   const sig = M.showNo + '|' + M.anim + '|' + M.kind;
   if (sig === mtSig) return;
   mtSig = sig;
-
-  // 编号卡亮起来之前，先把这一件的画面换好。以前是先亮编号、1 秒后才换图，
-  // 那 1 秒里编号卡底下还露着上一张，台下会以为「这个号就是那张图」。
-  // 现在先把旧画面收掉、新画面装好，编号卡一撤就是它自己。
+  const gen = ++mtGen;
   clearTimeout(mtNoTimer);
+
+  // ① 舞台先收干净。这里不用过渡，上一件的画面必须一帧都不留在屏上
+  mtStage.classList.remove('on');
+  mtStage.dataset.anim = M.anim || 'fade';
+  if (!mtVid.paused) mtVid.pause();
   mtBadge.textContent = mtPad(w.no);
   mtCap.textContent = w.name || '';
-  mtStage.classList.remove('play');
-  mtStage.classList.remove('on');
-  mtLoadWork(w, M);
+
+  // ② 编号卡立刻亮。同一张卡连着用，得先把 class 摘掉再挂回去，动画才会重播
   mtNoCardNo.textContent = mtPad(w.no);
+  mtNoCard.classList.remove('on');
+  void mtNoCard.offsetWidth;
   mtNoCard.classList.add('on');
-  mtNoTimer = setTimeout(() => {
-    mtNoCard.classList.remove('on');
-    mtStage.classList.add('on');
-    mtPlayWork(w, M);
-  }, 1000);
+
+  // ③ 素材装进去，等它能画了再揭牌
+  mtLoadWork(w, M);
+  mtWhenReady(M, () => {
+    if (gen !== mtGen) return;
+    mtNoTimer = setTimeout(() => {
+      if (gen !== mtGen) return;
+      // ④ 编号卡先淡出，淡完才点亮舞台。顺序反了就是「图先跳出来、编号后到」
+      mtNoCard.classList.remove('on');
+      mtNoTimer = setTimeout(() => {
+        if (gen !== mtGen) return;
+        mtStage.classList.add('on');
+        mtPlayWork(w, M);
+      }, MT_FADE_MS);
+    }, MT_CARD_MS);
+  });
+}
+
+/**
+ * 等这一件的素材真的能画了再回调：图片等 load、视频等 canplay。
+ * 素材坏了或者慢得离谱也不要卡住流程，最多等 MT_READY_MS 就放行。
+ */
+function mtWhenReady(M, cb) {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    mtImg.removeEventListener('load', finish);
+    mtImg.removeEventListener('error', finish);
+    mtVid.removeEventListener('canplay', finish);
+    mtVid.removeEventListener('error', finish);
+    cb();
+  };
+  const timer = setTimeout(finish, MT_READY_MS);
+
+  if (M.kind === 'video') {
+    if (mtVid.readyState >= 2) { finish(); return; }
+    mtVid.addEventListener('canplay', finish);
+    mtVid.addEventListener('error', finish);
+  } else {
+    if (mtImg.complete && mtImg.naturalWidth) { finish(); return; }
+    mtImg.addEventListener('load', finish);
+    mtImg.addEventListener('error', finish);
+  }
 }
 
 /** 只把这一件的图/视频装进舞台，不点亮、不放动画 */
 function mtLoadWork(w, M) {
   const url = mtUrl(w.file);
-  mtStage.dataset.anim = M.anim || 'lr';
   const isVideo = M.kind === 'video';
   if (isVideo) {
     mtImg.classList.remove('on');
@@ -912,16 +972,53 @@ function mtLoadWork(w, M) {
   }
 }
 
-/** 编号卡撤下、舞台点亮时才走这一下：入场动画 + 视频从第一帧播 */
+/** 舞台点亮那一刻：视频从第一帧开始播。入场动画挂在 .mt-stage.on 上，加 class 就自己播了 */
 function mtPlayWork(w, M) {
-  const isVideo = M.kind === 'video';
-  if (isVideo) {
+  if (M.kind === 'video') {
     mtVid.currentTime = 0;
     tryPlay(mtVid);
   }
-  // 重置一次动画：同一个 class 连着加不会重播
-  void mtStage.offsetWidth;
-  mtStage.classList.add('play');
+}
+
+let mtAwardSig = '';
+
+/**
+ * 颁奖画面：冠军一个人一屏；出了前三甲就摆成领奖台（2 号左、1 号中、3 号右）。
+ * 签名里带上 awardAt，主持人点「再放一次」能把入场动画从头再走一遍。
+ */
+function renderMatchAward(M) {
+  const list = (M.podium || []).filter((p) => p && p.no);
+  const on = M.phase === 'award' && list.length > 0;
+  const sig = on
+    ? list.map((p) => p.no + ':' + (p.name || '') + ':' + (p.votes || 0) + ':' + (p.rank || 0)).join(',')
+      + '#' + (M.awardAt || 0)
+    : '';
+  if (sig !== mtAwardSig) {
+    mtAwardSig = sig;
+    if (on) {
+      mtAwardKicker.textContent = list.length > 1 ? 'TOP 3' : 'CHAMPION';
+      // 领奖台顺序：2 号在左、1 号居中、3 号在右。只有一两个人时按名次正着排
+      let seq = list;
+      if (list.length >= 3) seq = [list[1], list[0], list[2]];
+      else if (list.length === 2) seq = [list[1], list[0]];
+      mtAwardIn.innerHTML = seq.map((p) => {
+        const cover = mtUrl(p.cover || '');
+        const rank = Number(p.rank) || 1;
+        return `<div class="mt-am-card r${rank}">
+          <div class="mt-am-pic${cover ? '' : ' blank'}"${cover ? ` style="background-image:url('${cover}')"` : ''}></div>
+          <div class="mt-am-rank">${rank}</div>
+          <div class="mt-am-no">${mtPad(p.no)}</div>
+          <div class="mt-am-name">${escapeHtml(p.name || '')}</div>
+          <div class="mt-am-vote"><b>${p.votes || 0}</b> 票</div>
+        </div>`;
+      }).join('');
+      mtAwardSub.textContent = list.length > 1
+        ? '恭喜这一场的前三甲'
+        : '这一场的冠军是 ' + mtPad(list[0].no) + ' ' + (list[0].name || '');
+    }
+  }
+  mtAward.classList.toggle('on', on);
+  return on;
 }
 
 function renderMatch(M) {
@@ -930,11 +1027,24 @@ function renderMatch(M) {
   mtEmpty.classList.toggle('on', !started);
   const kindText = M.kind === 'video' ? 'STYLE CONTEST · VIDEO' : 'STYLE CONTEST · PHOTO';
   const roundText = M.round >= 0 ? '  ·  ROUND ' + (M.round + 1) : '';
-  const phaseText = M.phase === 'result' ? '  ·  RESULT' : (M.phase === 'voting' ? '  ·  VOTING' : '');
+  const phaseText = { result: '  ·  RESULT', voting: '  ·  VOTING', award: '  ·  AWARD' }[M.phase] || '';
   mtKicker.textContent = kindText + roundText + phaseText;
+  // 颁奖画面先算：它亮着的时候瀑布墙要让位，一屏只讲一件事
+  const awarding = renderMatchAward(M);
   renderMatchShow(M);
-  renderMatchWall(M);
+  renderMatchWall(M, awarding);
   renderMatchVote(M);
+}
+
+/* 百叶窗竖条的骨架，一次建好就不再动：条数固定，动画全靠 CSS */
+if (mtBlinds && !mtBlinds.childElementCount) {
+  for (let i = 0; i < 10; i++) {
+    const strip = document.createElement('i');
+    strip.style.setProperty('--i', i);
+    strip.style.top = (i * 10) + '%';
+    strip.style.height = '10.4%';
+    mtBlinds.appendChild(strip);
+  }
 }
 
 function renderVote(v) {
