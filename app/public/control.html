@@ -305,8 +305,8 @@
         <button id="wlAdd">加人</button>
       </div>
       <div class="paste hide" id="wlPaste">
-        <p class="gd"><a href="/assets/samples/whitelist-sample.csv" download>下载 CSV 范例</a>（大喵家族 3 行，填好 uid 和昵称导进来就行）。</p>
-        <textarea id="wlPasteText" rows="4" placeholder="B站uid,昵称&#10;100861,大喵的雨伞&#10;100862,开公交车的大喵&#10;100863"></textarea>
+        <p class="gd">一份表管所有名单：<code>uid,昵称,座次,白名单</code>。这里只认「白名单」列，填 <code>是</code> 的才进名单，没有这一列就整份都进。<a href="/samples/names.csv" download="名单范例.csv">下载 CSV 范例</a>（程序根目录也有一份 <code>names-sample.csv</code>）。</p>
+        <textarea id="wlPasteText" rows="4" placeholder="uid,昵称,座次,白名单&#10;100861,大喵的雨伞,1桌,是&#10;100862,开公交车的大喵,2桌,是&#10;100863,拿茶杯的大喵,3桌,否"></textarea>
         <div class="row gap">
           <button class="ghost" id="wlPasteFile">选 CSV 文件</button>
           <input type="file" id="wlPasteInput" class="hide" accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values" />
@@ -391,8 +391,8 @@
         <span class="hint" id="drawListMeta"></span>
       </div>
       <div class="paste hide" id="drawPaste">
-        <p class="gd">一行一个人，<code>昵称,座号</code> 或 <code>座号,昵称</code> 都认，只写昵称也行。表头会自动跳过，Excel、腾讯文档导出的 CSV 直接选文件。<a href="/assets/samples/roster-sample.csv" download>下载 CSV 范例</a>（大喵家族 3 行，照着填就行）。</p>
-        <textarea id="drawPasteText" rows="5" placeholder="大喵的雨伞,1桌&#10;开公交车的大喵,2桌&#10;拿茶杯的大喵"></textarea>
+        <p class="gd">和上墙名单同一份表：<code>uid,昵称,座次,白名单</code>，这里只取昵称和座次，座次空着就只记名字。<a href="/samples/names.csv" download="名单范例.csv">下载 CSV 范例</a>。没有表头的旧格式 <code>昵称,座号</code> 也认。</p>
+        <textarea id="drawPasteText" rows="5" placeholder="uid,昵称,座次,白名单&#10;100861,大喵的雨伞,1桌,是&#10;100862,开公交车的大喵,2桌,是&#10;100863,拿茶杯的大喵,3桌,是"></textarea>
         <div class="row gap">
           <button class="ghost" id="drawPasteFile">选 CSV 文件</button>
           <input type="file" id="drawPasteInput" class="hide" accept=".csv,.txt,.tsv,text/csv,text/plain,text/tab-separated-values" />
@@ -545,6 +545,12 @@
         <span class="lbl" style="margin-left:10px">每人票数</span>
         <input type="number" id="mtPerVote" min="1" max="20" style="width:76px;flex:0 0 auto" />
         <button class="ghost" id="mtConfigSave">存设置</button>
+      </div>
+
+      <div class="row gap">
+        <span class="lbl">投票资格</span>
+        <button class="ghost" id="mtVoteWl">白名单筛选：关</button>
+        <span class="hint" id="mtWlMeta">关着的时候谁发编号都算票</span>
       </div>
 
       <div class="row gap">
@@ -789,6 +795,7 @@
       <div class="card-h">名单</div>
       <p class="gd">现场人员都在这儿。上面一行手动加名字和座号，右边那个框按名字或座号搜。</p>
       <p class="gd">「导入 CSV」能直接粘一行行名单，也能选文件，Excel 和腾讯文档导出来的都认。整份覆盖会先清空，追加合并只往里加。</p>
+      <p class="gd">所有名单共用一份表：<code>uid,昵称,座次,白名单</code>，表头别改，一行一个人。程序根目录的 <code>names-sample.csv</code> 就是范例，「导入 CSV」里也能直接下载。导进「名单」页只取昵称和座次两列；导进「谁能上墙」只取 uid、昵称和「白名单」列，那一格填「是」才进名单。同一份表两边各导一次，不用维护两份。</p>
       <p class="gd">每个人的名字和座号点着就能改，改完点别处自己存。右边那个叉是把人移出去，中奖记录不动。</p>
     </div>
 

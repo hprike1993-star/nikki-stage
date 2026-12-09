@@ -302,6 +302,14 @@ async function handle(req, res) {
     res.writeHead(404); return res.end('not found');
   }
 
+  // 名单 CSV 范例：全程序只放一份在根目录，控制台下载和发布包里用的是同一个文件，
+  // 不会出现「网页上那份改了、包里那份还是老的」
+  if (method === 'GET' && p === '/samples/names.csv') {
+    if (serveStatic(res, path.join(ROOT, 'names-sample.csv'), req)) return;
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('范例文件没了，重新下载一份完整包');
+  }
+
   // 媒体
   if (method === 'GET' && p.startsWith('/media/')) {
     const mediaRoot = path.join(ROOT, 'media');

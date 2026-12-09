@@ -29,7 +29,7 @@ const KEEP = [
   path.join('media', 'emote'),
   path.join('media', 'match'),
   'start.bat', 'open_screen.bat',
-  'README.md', 'CHANGELOG.md', 'version.json',
+  'README.md', 'CHANGELOG.md', 'version.json', 'names-sample.csv',
 ];
 // 白名单可能带真人 uid，空着让他自己导。roster.json 不清——大喵家族范例要留在
 // 发布版里当预置名单，「导入预置名单」靠它才有东西可导
@@ -118,7 +118,8 @@ fs.writeFileSync(path.join(stage, 'START-HERE.txt'), '\ufeff' + [
   '是空的（里面有说明），把自己的素材放进去，在控制台左下角点「重扫媒体」。',
   '搭配赛的素材放 media/match 下，一个文件夹一项比赛（里面写着约定）。',
   '名单页点「导入预置名单」能导入自带的大喵家族范例；白名单留空了，',
-  '到控制台的「名单」页导入，导入框里有 CSV 范例可以下载照着填。',
+  '到控制台的「名单」页导入。根目录的 names-sample.csv 是名单范例：',
+  'uid、昵称、座次、白名单四列，一份表能同时导白名单和座次。',
   '',
   '更细的说明看 README.md。',
 ].join('\r\n'), 'utf8');

@@ -71,21 +71,32 @@ function parse(text, opt) {
 /** 表头里常见的列名。认不出来就当没表头，按内容猜。 */
 const HEAD_UID = /^(uid|uuid|b站\s*uid|bilibili\s*uid|b站号|用户\s*id|账号\s*id|id|数字\s*id)$/i;
 const HEAD_NAME = /^(昵称|昵称名|姓名|名字|称呼|用户名|玩家|选手|name|nick|nickname|user)$/i;
-const HEAD_SEAT = /^(座号|座位|座位号|桌号|席|桌|位置|区号|seat|table|no\.?)$/i;
+const HEAD_SEAT = /^(座号|座次|座位|座位号|桌号|席|桌|位置|区号|seat|table|no\.?)$/i;
+/** 名单归不归这一列管：打勾/是 才算在这份名单里 */
+const HEAD_WL = /^(白名单|名单|是否白名单|可投票|投票资格|whitelist|wl)$/i;
 
 /** 这一行像不像表头（不带数字的那种），像就返回列映射，不像返回 null */
 function mapColumns(row) {
   if (!Array.isArray(row) || !row.length) return null;
-  const map = { uid: -1, name: -1, seat: -1 };
+  const map = { uid: -1, name: -1, seat: -1, wl: -1 };
   let hits = 0;
   row.forEach((cell, i) => {
     const v = String(cell || '').trim();
     if (!v) return;
     if (map.uid < 0 && HEAD_UID.test(v)) { map.uid = i; hits += 1; return; }
     if (map.name < 0 && HEAD_NAME.test(v)) { map.name = i; hits += 1; return; }
-    if (map.seat < 0 && HEAD_SEAT.test(v)) { map.seat = i; hits += 1; }
+    if (map.seat < 0 && HEAD_SEAT.test(v)) { map.seat = i; hits += 1; return; }
+    if (map.wl < 0 && HEAD_WL.test(v)) { map.wl = i; hits += 1; }
   });
   return hits >= 1 ? map : null;
+}
+
+/** 勾选类格子：是/有/1/√/y 之类算「在名单里」，其余（含空白）算不在 */
+function isYes(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return false;
+  if (/^(是|有|要|对|在|进|可|能|勾|√|✓|✔|☑)$/.test(s)) return true;
+  return /^(y|yes|true|t|1|ok)$/i.test(s);
 }
 
 /** 纯数字且位数像 B 站 uid（B 站现在都是 4 到 10 位，放宽到 3-12） */
@@ -103,4 +114,4 @@ function isSeat(v) {
     || /^\d{1,2}\s*[排桌].*\d{1,3}\s*[座号席位]?$/.test(s);
 }
 
-module.exports = { parse, sniffDelimiter, mapColumns, isUid, isSeat };
+module.exports = { parse, sniffDelimiter, mapColumns, isUid, isSeat, isYes };

@@ -663,8 +663,17 @@ function renderMatchPage(M) {
   const alive = (M.works || []).filter((w) => w.alive).length;
   $('mtStat').textContent = '本轮 ' + alive + ' 个上场 · 已收 ' + (V.total || 0) + ' 票'
     + ' · ' + (V.ballots || 0) + ' 人投了'
+    + (V.dm && V.dm.outsider ? ' · 名单外 ' + V.dm.outsider : '')
     + (V.dm && V.dm.over ? ' · 超票 ' + V.dm.over : '')
     + (V.dm && V.dm.invalid ? ' · 无效 ' + V.dm.invalid : '');
+
+  // 投票资格：开了之后只有白名单里的人发编号才算票
+  const wlN = (state && state.policy && state.policy.total) || 0;
+  $('mtVoteWl').textContent = M.onlyWl ? '白名单筛选：开' : '白名单筛选：关';
+  $('mtVoteWl').classList.toggle('active', !!M.onlyWl);
+  $('mtWlMeta').textContent = M.onlyWl
+    ? (wlN ? '只有白名单里这 ' + wlN + ' 人的编号算票，名单外的记「名单外」' : '名单是空的，这会儿谁投票都会被挡下')
+    : '关着的时候谁发编号都算票';
 
   // 作品清单：编号、名字、票数、还在不在场上
   const rows = (M.works || []).map((w) => {
@@ -766,6 +775,15 @@ $('mtConfigSave').addEventListener('click', async () => {
     perVote: Number($('mtPerVote').value),
   });
   if (r && r.ok) toast('设置存好了');
+});
+
+/* 搭配赛投票资格：开了之后只有白名单里的人发编号才算票 */
+$('mtVoteWl').addEventListener('click', async () => {
+  const on = !(state && state.match && state.match.onlyWl);
+  const wlN = (state && state.policy && state.policy.total) || 0;
+  if (on && !wlN && !confirm('白名单现在是空的，开了以后谁都投不了票。还是要开？')) return;
+  const r = await send('match', { action: 'config', onlyWl: on });
+  if (r && r.ok) toast(on ? ('只认白名单，' + wlN + ' 人可以投票') : '谁都能投了');
 });
 
 $('mtPrep').addEventListener('click', async () => {

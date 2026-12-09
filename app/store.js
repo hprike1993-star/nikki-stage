@@ -240,6 +240,7 @@ class Store {
         rounds: [],           // 每轮晋级名额，如 [50, 30, 10, 3, 1]
         round: -1,            // 现在第几轮（0 基），-1 = 还没开始
         perVote: 1,           // 每人每轮能投几个作品
+        onlyWl: false,        // 只让白名单里的人投票（默认关，现场临时开）
         hold: 8,              // 每张图展示几秒
         anim: 'lr',           // 切换方向：lr 左进 / rl 右进 / tb 上进 / bt 下进 / fade / zoom
         works: [],            // [{no, name, file, cover, alive, votes}]，file 是文件夹内的相对路径
@@ -703,6 +704,13 @@ class Store {
       return { took: false, why: 'invalid' };
     }
     const cheat = !!meta.cheat;
+    // 白名单筛选：开了之后名单外的人发编号不算票，但也不当无效票，
+    // 单独记一笔「名单外」，主持人复盘时看得见挡了多少
+    if (M.onlyWl && !cheat && !this._rosterOk(uid, name)) {
+      M.vote.dm.outsider += 1;
+      this._voteTouch();
+      return { took: false, why: 'outsider' };
+    }
     const key = cheat
       ? 'cheat:' + Math.random().toString(36).slice(2, 8)
       : (String(uid || '').trim() || ('n:' + String(name || '').trim().toLowerCase()));
@@ -739,6 +747,7 @@ class Store {
     return {
       kind: M.kind, folder: M.folder, folders: M.folders, rounds: M.rounds, round: M.round,
       perVote: M.perVote, hold: M.hold, anim: M.anim, phase: M.phase, total: M.total,
+      onlyWl: !!M.onlyWl,
       showAt: M.showAt, showNo: M.showNo, finished: !!M.finished, note: M.note,
       sortDesc: M.sortDesc, result: M.result, history: M.history,
       aliveCount: alive.length,
@@ -1463,6 +1472,7 @@ class Store {
               .slice(0, 5);
           }
           if (raw.match.perVote) M.perVote = Math.max(1, Math.min(20, Math.round(Number(raw.match.perVote)) || 1));
+          if (typeof raw.match.onlyWl === 'boolean') M.onlyWl = raw.match.onlyWl;
           if (raw.match.hold) M.hold = Math.max(2, Math.min(120, Math.round(Number(raw.match.hold)) || 8));
           if (MATCH_ANIMS.includes(raw.match.anim)) M.anim = raw.match.anim;
         }
@@ -1785,21 +1795,28 @@ class Store {
     const rows = csv.parse(text);
     if (!rows.length) return { ok: false, error: '一行都没读到，看看是不是复制漏了' };
 
-    // 整份覆盖时把主播那条留着：没有它，主播自己的弹幕也上不了墙
-    if (opt && opt.replace === true) W.people = W.people.filter((p) => p.note === 'host');
-
     let start = 0;
     let map = csv.mapColumns(rows[0]);
     if (map && (map.uid >= 0 || map.name >= 0)) start = 1;
     else map = null;
 
-    let added = 0; let dup = 0; let bad = 0;
+    // 统一表带「白名单」列时，一格都没打勾就别动现有名单——先清空再报错最坑人
+    if (map && map.wl >= 0 && !rows.slice(start).some((r) => csv.isYes(r[map.wl]))) {
+      return { ok: false, error: '这份表有「白名单」列，但一行都没打勾——把要进名单的人那一格填「是」再导' };
+    }
+
+    // 整份覆盖时把主播那条留着：没有它，主播自己的弹幕也上不了墙
+    if (opt && opt.replace === true) W.people = W.people.filter((p) => p.note === 'host');
+
+    let added = 0; let dup = 0; let bad = 0; let off = 0;
     const skipped = [];
     const sample = [];
 
     for (let i = start; i < rows.length; i++) {
       const r = rows[i];
       let uid = ''; let name = '';
+      // 统一表里有「白名单」这一列时，只收打了勾的行。整列没有就是老格式，全收
+      if (map && map.wl >= 0 && !csv.isYes(r[map.wl])) { off += 1; continue; }
       if (map) {
         uid = map.uid >= 0 ? String(r[map.uid] || '').trim() : '';
         name = map.name >= 0 ? String(r[map.name] || '').trim() : '';
@@ -1851,7 +1868,7 @@ class Store {
       this._savePolicy();
       this.touch();
     }
-    return { ok: true, added, dup, bad, skipped, sample, total: W.people.length };
+    return { ok: true, added, dup, bad, off, skipped, sample, total: W.people.length };
   }
 
   /** 恢复图层顺序，只认已知的 key，缺的补默认（升版本时顺序不会乱） */
@@ -2564,10 +2581,14 @@ class Store {
             M.rounds = list;
           }
           if (args.perVote !== undefined) M.perVote = Math.max(1, Math.min(20, Math.round(Number(args.perVote)) || 1));
+          if (args.onlyWl !== undefined) M.onlyWl = !!args.onlyWl;
           if (args.hold !== undefined) M.hold = Math.max(2, Math.min(120, Math.round(Number(args.hold)) || 8));
           if (args.anim !== undefined && MATCH_ANIMS.includes(args.anim)) M.anim = args.anim;
-          M.note = '赛程 ' + (M.rounds.length ? M.rounds.join(' → ') : '还没设')
-            + '，每人 ' + M.perVote + ' 票，每张 ' + M.hold + ' 秒';
+          // 只点「白名单筛选」这类单个开关时别把赛况提示盖掉，那是主持人正看着的
+          if (args.rounds !== undefined || args.perVote !== undefined || args.hold !== undefined || args.anim !== undefined) {
+            M.note = '赛程 ' + (M.rounds.length ? M.rounds.join(' → ') : '还没设')
+              + '，每人 ' + M.perVote + ' 票，每张 ' + M.hold + ' 秒';
+          }
           this._save();
           this.touch();
           return { ok: true, match: this.matchView() };
