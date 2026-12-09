@@ -40,6 +40,20 @@ const qzWinSeat = document.getElementById('qzWinSeat');
 const qzWinName = document.getElementById('qzWinName');
 const qzAnswer = document.getElementById('qzAnswer');
 const qzHow = document.getElementById('qzHow');
+const mtKicker = document.getElementById('mtKicker');
+const mtNoCard = document.getElementById('mtNoCard');
+const mtNoCardNo = document.getElementById('mtNoCardNo');
+const mtStage = document.getElementById('mtStage');
+const mtImg = document.getElementById('mtImg');
+const mtVid = document.getElementById('mtVid');
+const mtBadge = document.getElementById('mtBadge');
+const mtCap = document.getElementById('mtCap');
+const mtWall = document.getElementById('mtWall');
+const mtWallIn = document.getElementById('mtWallIn');
+const mtVote = document.getElementById('mtVote');
+const mtVoteT = document.getElementById('mtVoteT');
+const mtVoteHow = document.getElementById('mtVoteHow');
+const mtEmpty = document.getElementById('mtEmpty');
 const pinBox = document.getElementById('pinBox');
 const connTip = document.getElementById('connTip');
 const sbClock = document.getElementById('sbClock');
@@ -607,6 +621,9 @@ function apply(s) {
   // 精选上墙
   renderPinned(s.danmaku ? s.danmaku.pinned : [], s.scene);
 
+  // 搭配赛
+  renderMatch(s.match);
+
   // 中奖名单
   renderBoard(s);
 
@@ -716,6 +733,191 @@ function spawnPetals() {
     p.style.opacity = (0.22 + Math.random() * 0.3).toFixed(2);
     skinLayer.appendChild(p);
   }
+}
+
+/* ---------- 搭配赛 ----------
+   一段比赛走完是这样：依次展示（换作品中间先亮 1 秒编号）→ 瀑布墙 → 投票 → 得分墙。
+   展示的翻页由服务端推（图片按秒数、视频按播完上报），大屏只管把当前这一个画出来。
+   每张图的入场方向由控制台选：lr 左进 / rl 右进 / tb 上进 / bt 下进 / fade / zoom。 */
+let mtSig = '';        // 现在屏上是哪个作品，没变就不重画
+let mtNoTimer = null;  // 编号卡那 1 秒
+let mtWallSig = '';
+
+/** 作品文件 → 可访问的地址。cover 可能是 _cover/xxx.jpg，路径要分段编码 */
+function mtUrl(rel) {
+  const folder = state && state.match ? state.match.folder : '';
+  if (!folder || !rel) return '';
+  const tail = String(rel).split('/').map((x) => encodeURIComponent(x)).join('/');
+  return '/media/match/' + encodeURIComponent(folder) + '/' + tail;
+}
+
+function mtPad(n) { return String(n || 0).padStart(3, '0'); }
+
+/** 一张瀑布墙卡片：编号 + 封面，得分墙上多一票数 */
+function mtCard(w, mode, rank) {
+  const card = document.createElement('div');
+  card.className = 'mt-card' + (mode === 'score' ? ' score' : '')
+    + (w.next && mode === 'score' ? ' up' : '')
+    + (!w.next && mode === 'score' ? ' out' : '');
+  const no = document.createElement('div');
+  no.className = 'mt-card-no';
+  no.textContent = mtPad(w.no);
+  const pic = document.createElement('div');
+  pic.className = 'mt-card-pic';
+  const cover = mtUrl(w.cover || w.file);
+  if (cover) pic.style.backgroundImage = 'url("' + cover + '")';
+  else pic.classList.add('blank');
+  const name = document.createElement('div');
+  name.className = 'mt-card-name';
+  name.textContent = w.name || '';
+  card.appendChild(no);
+  card.appendChild(pic);
+  card.appendChild(name);
+  if (mode === 'score') {
+    const v = document.createElement('div');
+    v.className = 'mt-card-vote';
+    v.innerHTML = '<b>' + (w.votes || 0) + '</b> 票';
+    card.appendChild(v);
+    if (rank) {
+      const r = document.createElement('div');
+      r.className = 'mt-card-rank';
+      r.textContent = '#' + rank;
+      card.appendChild(r);
+    }
+  }
+  return card;
+}
+
+/** 瀑布墙：内容不够一屏就复制一份，靠 CSS 循环上滚做出无缝效果 */
+function renderMatchWall(M) {
+  const mode = M.phase === 'result' ? 'score' : 'wall';
+  const showWall = M.phase === 'wall' || M.phase === 'voting' || M.phase === 'result';
+  if (!showWall) {
+    mtWall.classList.remove('on');
+    mtWallSig = '';
+    return;
+  }
+  const list = mode === 'score'
+    ? (M.result || [])
+    : (M.works || []).filter((w) => w.alive);
+  const sig = mode + '#' + list.map((w) => w.no + ':' + (w.votes || 0) + ':' + (w.next ? 1 : 0)).join(',');
+  if (sig !== mtWallSig) {
+    mtWallSig = sig;
+    mtWallIn.innerHTML = '';
+    if (!list.length) {
+      mtWall.classList.remove('on');
+      return;
+    }
+    // 分成几列竖排，每列自己循环上滚：一列的内容复制两遍，
+    // 位移刚好等于一份的高度，接回开头看不出缝。列数按作品数收着来，
+    // 只有三五个作品时摊成六列会稀稀拉拉
+    const cols = Math.max(2, Math.min(6, Math.ceil(list.length / 4)));
+    const buckets = [];
+    for (let i = 0; i < cols; i++) buckets.push([]);
+    // 名次按排序后的顺序给：得分墙滚起来也知道谁在前面
+    list.forEach((w, i) => buckets[i % cols].push({ w, rank: i + 1 }));
+    for (const b of buckets) {
+      const col = document.createElement('div');
+      col.className = 'mt-col';
+      const loop = b.length >= 5;
+      for (const it of b) col.appendChild(mtCard(it.w, mode, it.rank));
+      if (loop) {
+        for (const it of b) col.appendChild(mtCard(it.w, mode, it.rank));
+        col.classList.add('scroll');
+      }
+      // 每张大约停 3.2 秒，列长不同就靠时长拉开，滚动速度看起来一致
+      col.style.setProperty('--mt-scroll', Math.max(14, b.length * 3.2) + 's');
+      mtWallIn.appendChild(col);
+    }
+  }
+  mtWall.classList.add('on');
+  mtWall.classList.toggle('score-mode', mode === 'score');
+}
+
+function renderMatchVote(M) {
+  const V = M.vote || {};
+  if (M.phase !== 'voting') {
+    mtVote.classList.remove('on');
+    return;
+  }
+  mtVote.classList.add('on');
+  const left = Math.max(0, Math.ceil((V.remain || 0) / 1000));
+  mtVoteT.textContent = V.closesAt ? '投票中 · ' + fmtDur(left) : '投票中';
+  mtVoteHow.textContent = '发作品编号给喜欢的，每人 ' + (M.perVote || 1) + ' 票 · 已收 ' + (V.total || 0) + ' 票';
+}
+
+function renderMatchShow(M) {
+  const on = M.phase === 'showing';
+  mtStage.classList.toggle('on', on);
+  if (!on) {
+    mtSig = '';
+    clearTimeout(mtNoTimer);
+    mtNoCard.classList.remove('on');
+    if (!mtVid.paused) mtVid.pause();
+    return;
+  }
+  const w = (M.works || []).find((x) => x.no === M.showNo);
+  if (!w) return;
+  const sig = M.showNo + '|' + M.anim + '|' + M.kind;
+  if (sig === mtSig) return;
+  mtSig = sig;
+
+  // 先亮 1 秒编号，再上作品。编号卡是给台下人记号的，别一上来就糊在一起
+  clearTimeout(mtNoTimer);
+  mtBadge.textContent = mtPad(w.no);
+  mtCap.textContent = w.name || '';
+  mtStage.classList.remove('play');
+  mtNoCardNo.textContent = mtPad(w.no);
+  mtNoCard.classList.add('on');
+  mtNoTimer = setTimeout(() => {
+    mtNoCard.classList.remove('on');
+    mtShowWork(w, M);
+  }, 1000);
+}
+
+function mtShowWork(w, M) {
+  const url = mtUrl(w.file);
+  mtStage.dataset.anim = M.anim || 'lr';
+  const isVideo = M.kind === 'video';
+  if (isVideo) {
+    mtImg.classList.remove('on');
+    mtImg.removeAttribute('src');
+    mtVid.classList.add('on');
+    if (mtVid.getAttribute('src') !== url) mtVid.src = url;
+    mtVid.currentTime = 0;
+    // 播完跟服务端说一声，比按固定秒数掐准得多
+    mtVid.onended = () => {
+      fetch('/api/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ matchEnded: w.no }),
+      }).catch(() => {});
+    };
+    tryPlay(mtVid);
+  } else {
+    if (mtVid.onended) mtVid.onended = null;
+    mtVid.pause();
+    mtVid.classList.remove('on');
+    mtVid.removeAttribute('src');
+    mtImg.classList.add('on');
+    mtImg.src = url;
+  }
+  // 重置一次动画：同一个 class 连着加不会重播
+  void mtStage.offsetWidth;
+  mtStage.classList.add('play');
+}
+
+function renderMatch(M) {
+  if (!M) return;
+  const started = !!M.phase && M.phase !== 'idle';
+  mtEmpty.classList.toggle('on', !started);
+  const kindText = M.kind === 'video' ? 'STYLE CONTEST · VIDEO' : 'STYLE CONTEST · PHOTO';
+  const roundText = M.round >= 0 ? '  ·  ROUND ' + (M.round + 1) : '';
+  const phaseText = M.phase === 'result' ? '  ·  RESULT' : (M.phase === 'voting' ? '  ·  VOTING' : '');
+  mtKicker.textContent = kindText + roundText + phaseText;
+  renderMatchShow(M);
+  renderMatchWall(M);
+  renderMatchVote(M);
 }
 
 function renderVote(v) {

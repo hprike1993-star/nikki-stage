@@ -110,6 +110,35 @@
       </div>
     </section>
 
+    <!-- 场景：搭配赛（照片赛 / 视频赛）：依次展示 → 瀑布墙 → 投票 → 得分墙 -->
+    <section class="scene" data-scene="match">
+      <div class="mt-wrap">
+        <div class="mt-kicker" id="mtKicker">STYLE CONTEST</div>
+
+        <!-- 换作品中间亮 1 秒的参赛编号 -->
+        <div class="mt-nocard" id="mtNoCard"><span id="mtNoCardNo">001</span></div>
+
+        <!-- 单件作品：图片或视频，编号牌压在画面左上角，带描边 -->
+        <div class="mt-stage" id="mtStage">
+          <img id="mtImg" class="mt-img" alt="" />
+          <video id="mtVid" class="mt-vid" playsinline preload="auto"></video>
+          <div class="mt-badge" id="mtBadge">001</div>
+          <div class="mt-cap" id="mtCap"></div>
+        </div>
+
+        <!-- 瀑布墙：本轮候选 / 本轮得分 -->
+        <div class="mt-wall" id="mtWall"><div class="mt-wall-clip"><div class="mt-wall-track" id="mtWallIn"></div></div></div>
+
+        <!-- 投票提示条 -->
+        <div class="mt-vote" id="mtVote">
+          <div class="mt-vote-t" id="mtVoteT">投票中</div>
+          <div class="mt-vote-how" id="mtVoteHow"></div>
+        </div>
+
+        <div class="mt-empty" id="mtEmpty">搭配赛还没开始</div>
+      </div>
+    </section>
+
     <!-- 场景：直播流（B 站直播间 / 摄像头采集卡 / 自定义拉流地址，由直播流模块决定播哪个） -->
     <section class="scene" data-scene="live">
       <div class="lv-wrap">

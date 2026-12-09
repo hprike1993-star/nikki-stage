@@ -182,6 +182,80 @@ function skipIt(name, why) {
     ok('预排下一项把 PPT 推上屏', s.scene === 'ppt' && s.ppt.deck === deck, s.scene + ' / ' + s.ppt.deck);
   }
 
+  // ---- 10. 搭配赛 ----
+  console.log('\n[10] 搭配赛 · 展示 / 投票 / 晋级');
+  s = await state();
+  let folders = (s.match && s.match.folders) || [];
+  if (!folders.length) {
+    r = await cmd('match', { action: 'scan' });
+    folders = (r.j && r.j.folders) || [];
+  }
+  const pool = folders.find((f) => f.photo >= 3);
+  if (!pool) {
+    skipIt('搭配赛（整段）', 'media/match 里没有至少 3 张图的比赛文件夹');
+  } else {
+    r = await cmd('match', { action: 'open', folder: pool.name, kind: 'photo' });
+    const total = r.j && r.j.match ? r.j.match.total : 0;
+    ok('打开素材夹 ' + pool.name + '（' + total + ' 个作品）', r.j && r.j.ok && total >= 3, JSON.stringify(r.j && r.j.error));
+
+    r = await cmd('match', { action: 'config', rounds: [3, 1], hold: 2, perVote: 2, anim: 'lr' });
+    ok('赛程设成 ' + (r.j && r.j.match ? r.j.match.rounds.join('→') : ''),
+      r.j && r.j.ok && r.j.match.rounds.length === 2, JSON.stringify(r.j));
+    ok('每人票数 2、切换方向 lr', r.j && r.j.match.perVote === 2 && r.j.match.anim === 'lr', JSON.stringify(r.j && r.j.match));
+
+    r = await cmd('match', { action: 'prep' });
+    const works = (r.j && r.j.match && r.j.match.works) || [];
+    const nos = works.map((w) => w.no);
+    ok('整备后每个作品都有编号', r.j && r.j.ok && nos.length === total && nos.every((n) => n >= 1), nos.join(','));
+    ok('编号不重复', new Set(nos).size === nos.length, nos.join(','));
+
+    r = await cmd('match', { action: 'start' });
+    s = await state();
+    ok('开始后大屏切到搭配赛', s.scene === 'match' && s.match.phase === 'showing', s.scene + '/' + (s.match && s.match.phase));
+
+    r = await cmd('match', { action: 'next' });
+    ok('翻到第 2 个作品', r.j && r.j.ok && r.j.at === 1, JSON.stringify(r.j));
+    r = await cmd('match', { action: 'prev' });
+    ok('能翻回第 1 个', r.j && r.j.ok && r.j.at === 0, JSON.stringify(r.j));
+
+    r = await cmd('match', { action: 'wall' });
+    s = await state();
+    ok('切到瀑布墙', r.j && r.j.ok && s.match.phase === 'wall', s.match && s.match.phase);
+
+    r = await cmd('match', { action: 'vote_open', secs: 0 });
+    ok('开票（每人 2 票）', r.j && r.j.ok && r.j.match.phase === 'voting', JSON.stringify(r.j && r.j.error));
+
+    // 正常观众：两个编号正好用满配额，第三个要算超票
+    await req('POST', '/api/wall/send', { text: '001', name: '观众甲' });
+    await req('POST', '/api/wall/send', { text: '002', name: '观众甲' });
+    await req('POST', '/api/wall/send', { text: '003', name: '观众甲' });
+    s = await state();
+    ok('同一观众第三票被配额挡下', s.match.vote.dm.over >= 1, JSON.stringify(s.match.vote.dm));
+
+    // 作弊弹幕：控制台那条不设上限，同一个号连投三次都得算
+    for (let i = 0; i < 3; i++) await req('POST', '/api/wall/send', { text: '001', name: '作弊', cheat: true });
+    s = await state();
+    const w1 = (s.match.works || []).find((w) => w.no === 1);
+    ok('作弊票不受配额限制（001 拿到 4 票）', w1 && w1.votes === 4, w1 && String(w1.votes));
+
+    r = await cmd('match', { action: 'vote_close' });
+    const top = (r.j && r.j.match && r.j.match.result) || [];
+    ok('统计后按票数降序', top.length > 0 && top[0].no === 1 && top.every((x, i) => i === 0 || top[i - 1].votes >= x.votes),
+      top.slice(0, 3).map((x) => x.no + ':' + x.votes).join(' '));
+    ok('晋级标记按赛程取前 3', top.filter((x) => x.next).length === 3, String(top.filter((x) => x.next).length));
+
+    r = await cmd('match', { action: 'next_round' });
+    ok('下一轮只剩 3 个作品', r.j && r.j.ok && r.j.match.aliveCount === 3, String(r.j && r.j.match && r.j.match.aliveCount));
+
+    r = await cmd('match', { action: 'sort', desc: false });
+    const asc = (r.j && r.j.match && r.j.match.result) || [];
+    ok('得分墙能切升序', asc.length > 1 && asc[0].votes <= asc[asc.length - 1].votes, JSON.stringify(asc.slice(0, 2)));
+
+    await cmd('match', { action: 'reset' });
+    r = await cmd('set_scene', { scene: 'standby' });
+    ok('收尾：重置并把大屏切回待机', (await state()).scene === 'standby');
+  }
+
   console.log('\n结果：' + pass + ' 过 / ' + fail + ' 挂' + (skip ? ' / ' + skip + ' 跳过' : ''));
   process.exit(fail ? 1 : 0);
 })();

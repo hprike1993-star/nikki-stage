@@ -20,6 +20,13 @@ media/ppt/.slides/
 # B 站表情图（几百张，可以随时用 tools/fetch_emotes.js 重新抓一遍；发布压缩包里带）
 media/emote/
 
+# 搭配赛素材：每场活动自己的参赛图/视频，几百兆很正常，仓库和发布包都不带（包里有空目录）
+media/match/
+
+# 视频素材同理：一个套装展示视频就三四百兆，仓库扛不住。自带的小示例保留跟踪
+media/mv/*
+!media/mv/01_test_mv.mp4
+
 # 系统和编辑器杂项
 Thumbs.db
 Desktop.ini

@@ -42,6 +42,7 @@
   <a class="nav-i" data-page="draw"><span>抽奖</span></a>
   <a class="nav-i" data-page="vote"><span>投票</span></a>
   <a class="nav-i" data-page="quiz"><span>竞猜</span></a>
+  <a class="nav-i" data-page="match"><span>搭配赛</span></a>
   <a class="nav-i" data-page="image"><span>图片</span></a>
   <a class="nav-i" data-page="mv"><span>影像</span></a>
   <a class="nav-i" data-page="music"><span>音乐</span></a>
@@ -503,6 +504,80 @@
     <div class="card">
       <div class="card-h">抢答记录 <span class="hint" id="qzFeedMeta"></span></div>
       <div class="feed" id="qzFeed"></div>
+    </div>
+  </section>
+
+  <!-- ============ 搭配赛 ============ -->
+  <section class="page" data-page="match">
+    <div class="card">
+      <div class="card-h">搭配赛 <span class="hint" id="mtMeta">还没选文件夹</span></div>
+
+      <div class="row gap">
+        <span class="lbl">比赛素材</span>
+        <select class="q-sel" id="mtFolder" style="flex:0 0 auto;min-width:200px"></select>
+        <button class="ghost" id="mtScan">重扫文件夹</button>
+        <span class="grow"></span>
+        <span class="lbl">类型</span>
+        <button class="ghost" id="mtKindPhoto" data-mtk="photo">照片</button>
+        <button class="ghost" id="mtKindVideo" data-mtk="video">视频</button>
+      </div>
+      <div class="hint">media/match 下面每个文件夹就是一项比赛，里面一张图（或一个视频）算一个作品。文件名写成「001-作品名」就按这个编号上场。</div>
+
+      <div class="row gap">
+        <span class="lbl">赛程</span>
+        <input type="text" id="mtRounds" placeholder="50,30,10,3,1" maxlength="40" style="width:180px;flex:0 0 auto" />
+        <button class="ghost" id="mtRoundsSave">用这个赛程</button>
+        <span class="hint">最多 5 轮，填每轮晋级名额，逗号隔开。100 个作品配「50,30,10,3,1」就是 100 进 50、50 进 30…最后一轮出冠军</span>
+      </div>
+      <div class="row gap">
+        <span class="lbl">每张时长</span>
+        <input type="number" id="mtHold" min="2" max="120" style="width:88px;flex:0 0 auto" />
+        <span class="lbl">秒</span>
+        <span class="lbl" style="margin-left:10px">切换方式</span>
+        <select class="q-sel" id="mtAnim" style="flex:0 0 auto;min-width:132px">
+          <option value="lr">从左往右</option>
+          <option value="rl">从右往左</option>
+          <option value="tb">从上往下</option>
+          <option value="bt">从下往上</option>
+          <option value="fade">淡入淡出</option>
+          <option value="zoom">缩放推近</option>
+        </select>
+        <span class="lbl" style="margin-left:10px">每人票数</span>
+        <input type="number" id="mtPerVote" min="1" max="20" style="width:76px;flex:0 0 auto" />
+        <button class="ghost" id="mtConfigSave">存设置</button>
+      </div>
+
+      <div class="row gap">
+        <button class="primary" id="mtPrep">参赛整备</button>
+        <button class="primary" id="mtStart">开始展示</button>
+        <button class="ghost" id="mtPrev">上一件</button>
+        <button class="ghost" id="mtNext">下一件</button>
+        <button class="ghost" id="mtWallBtn">切瀑布墙</button>
+        <button class="ghost" id="mtStop">停下</button>
+      </div>
+      <div class="row gap">
+        <button class="primary" id="mtVoteOpen">开始投票</button>
+        <button class="ghost" id="mtVoteClose">结束并统计</button>
+        <button class="primary" id="mtNextRound">落定晋级 · 下一轮</button>
+        <button class="ghost" id="mtReset">整场重置</button>
+        <span class="grow"></span>
+        <button class="ghost" id="mtSort">得分墙：票多在前</button>
+      </div>
+      <div class="row gap">
+        <span class="lbl">投票倒计时</span>
+        <button class="ghost" data-mtt="60">1 分</button>
+        <button class="ghost" data-mtt="180">3 分</button>
+        <button class="ghost" data-mtt="300">5 分</button>
+        <button class="ghost" data-mtt="0">不计时</button>
+        <span class="mono" id="mtVoteLeft"></span>
+      </div>
+      <div class="hint" id="mtNote">选文件夹 → 参赛整备 → 开始展示。整备会把没编号的作品随机编号并改名，视频没封面的顺手截一帧。</div>
+      <div class="hint">彩排提示：弹幕页那个「本机手动发一条」发出去的字算作弊票，署名「作弊」，不受每人票数限制，一个人也能把整轮投完。投票时发编号就行，一条里可以写多个，比如「001 005」。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">赛况 <span class="hint" id="mtStat"></span></div>
+      <div class="feed tall" id="mtList"></div>
     </div>
   </section>
 

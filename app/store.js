@@ -23,6 +23,15 @@ const MEDIA_OF_QUEUE = { image: 'images', mv: 'mv', music: 'music', ppt: 'ppt' }
 const SKIN_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.svg'];
 // 节目单能用的类型，控制台新建时按这个表给候选
 const PROGRAM_KINDS = ['standby', 'danmaku', 'live', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'black'];
+
+// 大屏认得的所有场景。_load 恢复上次场景时要拿它比对：写死一份，
+// 漏声明的话整段恢复直接被 catch 吃掉，重启就回不到原来的画面
+const SCENES = ['standby', 'danmaku', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'live', 'black', 'match'];
+
+// 搭配赛：一项比赛一个文件夹，文件夹里每张图 / 每个视频就是一个参赛作品
+const MATCH_ANIMS = ['lr', 'rl', 'tb', 'bt', 'fade', 'zoom'];
+const MATCH_KINDS = ['photo', 'video'];
+const MATCH_PHASES = ['idle', 'prep', 'showing', 'wall', 'voting', 'result'];
 const KIND_DEFAULT_TITLE = {
   standby: '待机', danmaku: '弹幕墙', live: '线上分会场', image: '图片轮播',
   mv: '影像', music: '音乐', ppt: 'PPT', draw: '抽奖', vote: '投票', quiz: '竞猜',
@@ -56,6 +65,28 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+/**
+ * 参赛作品的文件名拆成「编号 + 作品名」。
+ * 认这些写法：001-如真亦如我、12-大喵的雨伞、7 拿茶杯的大喵、03—风起时。
+ * 没有前置编号就当场给 0，整备的时候再随机补上。
+ */
+function parseWorkName(file) {
+  const base = String(file).replace(/\.[^.]+$/, '');
+  // 也有只写编号不放名字的（001.jpg），这种照样认编号，名字就用编号顶着
+  const only = /^(\d{1,3})$/.exec(base);
+  if (only) {
+    const n = parseInt(only[1], 10);
+    if (n >= 1 && n <= 999) return { no: n, name: base };
+  }
+  const m = /^(\d{1,3})\s*[-_—－.、)）\s]\s*(.+)$/.exec(base);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    const name = m[2].trim();
+    if (n >= 1 && n <= 999) return { no: n, name: name || base };
+  }
+  return { no: 0, name: base.trim() || String(file) };
+}
+
 class Store {
   constructor({ root }) {
     this.root = root;
@@ -71,6 +102,10 @@ class Store {
     };
     this.voteTokens = Object.create(null); // token -> optionId，手机网页那边投的
     this.voteUids = Object.create(null);   // uid -> {opt, at}，直播间弹幕那边投的
+    // 搭配赛选票：一个人一轮一张，记下他投了哪几个编号。
+    // 不入 state.json——一百个作品乘上几百号人，存档会肿成好几兆，重启重来就好
+    this.matchBallots = Object.create(null);
+    this._matchCoverAsked = null;          // 上一次整备要截哪些封面，前端截完来报
     this.participants = [];    // {id, name, at}
     this.winners = [];         // {name, at, round}
     this.messages = [];        // 持久化最近 300 条（只为补发和存档，不是总数）
@@ -108,6 +143,8 @@ class Store {
     this.refreshMedia();
     this._load();
     this.refreshMedia();
+    // 上次选的比赛文件夹还在，就把里面的作品重新点一遍（文件名可能被整备改过）
+    if (this.state.match.folder) this._matchSync(true);
     // 上次开着 PPT，重启就接着开着；图还在缓存里，不用再等转图
     if (this._restorePpt && this.state.media.ppt.includes(this._restorePpt.deck)) {
       this._openDeck(this._restorePpt.deck, this._restorePpt.index);
@@ -194,6 +231,32 @@ class Store {
         dm: { accepted: 0, dup: 0, outsider: 0, invalid: 0 },
       },
       program: { index: -1, total: 0, title: '', kind: '', items: [] },
+      // 搭配赛：一项比赛一个文件夹（media/match/<文件夹名>），里面的每张图 / 每个视频是一个作品。
+      // phase 走完一圈：idle → prep（整备完）→ showing（依次展示）→ wall（瀑布墙）→ voting（投票）→ result（得分墙）
+      match: {
+        kind: 'photo',        // photo 照片赛 / video 视频赛
+        folder: '',           // 选中的文件夹
+        folders: [],          // 扫出来的文件夹 [{name, photo, video}]
+        rounds: [],           // 每轮晋级名额，如 [50, 30, 10, 3, 1]
+        round: -1,            // 现在第几轮（0 基），-1 = 还没开始
+        perVote: 1,           // 每人每轮能投几个作品
+        hold: 8,              // 每张图展示几秒
+        anim: 'lr',           // 切换方向：lr 左进 / rl 右进 / tb 上进 / bt 下进 / fade / zoom
+        works: [],            // [{no, name, file, cover, alive, votes}]，file 是文件夹内的相对路径
+        total: 0,             // 这个文件夹里认到的作品数
+        phase: 'idle',
+        showAt: -1,           // 展示游标：本轮候选里的第几个
+        showNo: 0,            // 正在展示的参赛编号
+        vote: {
+          open: false, closesAt: 0, remain: 0,
+          total: 0, ballots: 0,
+          dm: { accepted: 0, dup: 0, outsider: 0, invalid: 0, over: 0, cheat: 0 },
+        },
+        result: [],           // 本轮得分 [{no, name, votes, alive}]，已经按票数排好
+        sortDesc: true,       // 得分墙降序 / 升序
+        history: [],          // 每轮晋级记录 [{round, in, out, winners, at}]
+        note: '',             // 上一步干了什么，回给控制台一句话
+      },
       // 竞猜：主持人预设题目和答案，点开始就在大屏上亮题，同时盯弹幕。
       // bank 是一整套题（节目单里也能单独写一题），index 指到第几题。
       // 抢答是「第一个人答对就停」，所以 winner 一有值就自动收口，别让后来的人也亮出来。
@@ -264,7 +327,424 @@ class Store {
       const at = this.state.qat[k];
       this.state.qat[k] = at >= q.length ? q.length - 1 : at;
     }
+    // 搭配赛的文件夹名字也一起重扫：现场往 media/match 里丢一个新文件夹，
+    // 控制台点一下「重扫媒体」就能看见，不用重启
+    this._scanMatchFolders();
     return this.state.media;
+  }
+
+  // ---------- 搭配赛 ----------
+  _matchRoot() { return path.join(this.mediaRoot, 'match'); }
+
+  /** media/match 下有哪些比赛文件夹，各自有多少张图、多少个视频 */
+  _scanMatchFolders() {
+    const root = this._matchRoot();
+    let dirs = [];
+    try { dirs = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { dirs = []; }
+    const out = [];
+    for (const d of dirs) {
+      // 下划线开头的留给封面缓存和说明，别当比赛
+      if (!d.isDirectory() || d.name.startsWith('.') || d.name.startsWith('_')) continue;
+      let files = [];
+      try { files = fs.readdirSync(path.join(root, d.name)); } catch (e) { files = []; }
+      const count = (exts) => files.filter((f) => !f.startsWith('.') && exts.includes(path.extname(f).toLowerCase())).length;
+      out.push({ name: d.name, photo: count(IMG_EXT), video: count(VID_EXT) });
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    this.state.match.folders = out;
+    return out;
+  }
+
+  /** 当前选中文件夹的绝对路径。名字是从文件夹列表里挑的，还是再挡一道，别让人从外面写路径进来 */
+  _matchDir(folder) {
+    const name = String(folder == null ? this.state.match.folder : folder);
+    if (!name || name.includes('..') || /[\\/]/.test(name)) return null;
+    const dir = path.join(this._matchRoot(), name);
+    if (!fs.existsSync(dir)) return null;
+    return dir;
+  }
+
+  /** 作品封面：照片就是自己；视频先找同名图片，再找整备时截下来的 _cover */
+  _matchCoverOf(dir, all, file, kind) {
+    if (kind !== 'video') return file;
+    const base = file.replace(/\.[^.]+$/, '');
+    const same = all.find((f) => !f.startsWith('.') && f !== file
+      && f.replace(/\.[^.]+$/, '') === base
+      && IMG_EXT.includes(path.extname(f).toLowerCase()));
+    if (same) return same;
+    for (const ext of ['.jpg', '.jpeg', '.png', '.webp']) {
+      if (fs.existsSync(path.join(dir, '_cover', base + ext))) return '_cover/' + base + ext;
+    }
+    return '';
+  }
+
+  /**
+   * 按文件夹重新点一遍作品。
+   * 已经投出来的票按编号接回来——整备改了文件名，票不能跟着丢。
+   */
+  _matchSync(silent, reset) {
+    const M = this.state.match;
+    const dir = this._matchDir();
+    if (!dir) {
+      M.works = [];
+      M.total = 0;
+      M.phase = 'idle';
+      M.folder = '';
+      if (!silent) this.touch();
+      return { ok: false, error: '先选一个比赛文件夹' };
+    }
+    const exts = M.kind === 'video' ? VID_EXT : IMG_EXT;
+    let all = [];
+    try { all = fs.readdirSync(dir); } catch (e) { all = []; }
+    const files = all.filter((f) => !f.startsWith('.') && !f.startsWith('_') && exts.includes(path.extname(f).toLowerCase()))
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    // 换文件夹或者换类型时不能接着继承上一场的「晋级 / 已淘汰」和票数：
+    // 编号都是 001 起的，一继承就会把新比赛开局就砍掉大半
+    const old = reset ? new Map() : new Map(M.works.map((w) => [w.no, w]));
+    M.works = files.map((file) => {
+      const p = parseWorkName(file);
+      const prev = p.no ? old.get(p.no) : null;
+      return {
+        no: p.no,
+        name: p.name,
+        file,
+        cover: this._matchCoverOf(dir, all, file, M.kind),
+        alive: prev ? prev.alive : true,
+        votes: prev ? prev.votes : 0,
+      };
+    });
+    M.total = M.works.length;
+    // 文件夹换了或者还没整备过，就退回没开始的状态
+    if (M.phase === 'idle' || M.works.some((w) => !w.no)) {
+      if (M.phase === 'showing' || M.phase === 'voting' || M.phase === 'wall') M.phase = 'idle';
+    }
+    if (!silent) { this._save(); this.touch(); }
+    return { ok: true, count: M.works.length };
+  }
+
+  /** 编号补三位：7 写成 007，跟「001-作品名」这个约定对齐 */
+  _matchPad(n) {
+    return String(n).padStart(3, '0');
+  }
+
+  /**
+   * 参赛整备：
+   *   1）文件本来就带「XXX-作品名」的，照它分配编号
+   *   2）没编号（或者编号撞了）的，从还空着的号里随机抽一个，顺手把文件名改成「编号-作品名」
+   *   3）视频没有封面的，列出来让控制台去截一帧
+   * 改名只发生在 media/match 里这个文件夹，别的地方一概不碰。
+   */
+  _matchPrep() {
+    const M = this.state.match;
+    const dir = this._matchDir();
+    if (!dir) return { ok: false, error: '先选一个比赛文件夹' };
+    this._matchSync(true);
+    if (!M.works.length) return { ok: false, error: '这个文件夹里没有' + (M.kind === 'video' ? '视频' : '图片') };
+
+    const taken = new Set();
+    const need = [];      // 要补编号的
+    for (const w of M.works) {
+      if (w.no && !taken.has(w.no)) taken.add(w.no);
+      else need.push(w);
+    }
+    // 空的号：1 到 max(总数, 已有最大编号) 之间还没人占的
+    const maxNo = Math.max(M.works.length, M.works.reduce((a, w) => Math.max(a, w.no || 0), 0));
+    const freePool = [];
+    for (let i = 1; i <= Math.min(999, Math.max(maxNo, M.works.length)); i++) {
+      if (!taken.has(i)) freePool.push(i);
+    }
+    for (let i = freePool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [freePool[i], freePool[j]] = [freePool[j], freePool[i]];
+    }
+
+    let renamed = 0;
+    const failed = [];
+    for (const w of need) {
+      const no = freePool.pop();
+      if (!no) { failed.push(w.name); continue; }
+      const ext = path.extname(w.file);
+      const want = this._matchPad(no) + '-' + (w.name || '未命名') + ext;
+      let target = want;
+      // 目标名被别的东西占了就往后面挂个 -2，别把已有文件覆盖掉
+      let k = 2;
+      while (fs.existsSync(path.join(dir, target)) && target !== w.file) {
+        target = want.replace(new RegExp(ext.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'), '-' + k + ext);
+        k += 1;
+      }
+      try {
+        if (target !== w.file) {
+          fs.renameSync(path.join(dir, w.file), path.join(dir, target));
+          renamed += 1;
+          w.file = target;
+        }
+        w.no = no;
+        w.name = parseWorkName(w.file).name;
+      } catch (e) {
+        failed.push(w.name);
+      }
+    }
+
+    this._matchSync(true);
+    const covers = M.works.filter((w) => M.kind === 'video' && !w.cover).map((w) => ({ no: w.no, name: w.name, file: w.file }));
+    this._matchCoverAsked = covers;
+    M.phase = 'prep';
+    M.round = -1;
+    M.result = [];
+    M.history = [];
+    M.note = '整备完成：' + M.works.length + ' 个作品'
+      + (renamed ? '，改了 ' + renamed + ' 个文件名' : '')
+      + (covers.length ? '，' + covers.length + ' 个视频要截封面' : '');
+    this._save();
+    this.touch();
+    return { ok: true, total: M.works.length, renamed, failed, needCovers: covers, match: this.matchView() };
+  }
+
+  /** 覆盖封面（控制台截好一帧传上来，走 server 的 /api/match/cover 落到这里） */
+  _matchSetCover(file, cover) {
+    const M = this.state.match;
+    const w = M.works.find((x) => x.file === file);
+    if (!w) return { ok: false, error: '没有这个作品' };
+    w.cover = cover;
+    // 一张一张传上来，每传一张就把进度写回 note，主持人不用猜还剩几个
+    if (M.kind === 'video') {
+      const got = M.works.filter((x) => x.cover).length;
+      M.note = '封面 ' + got + ' / ' + M.works.length + ' 个视频';
+    }
+    this._save();
+    this.touch();
+    return { ok: true };
+  }
+
+  /** 本轮还有资格的作品，展示和投票都按这个走 */
+  _matchAlive() {
+    return this.state.match.works.filter((w) => w.alive);
+  }
+
+  /** 按票数排序：票多的在前，同票按编号小的在前，看着不乱跳 */
+  _matchSorted(list) {
+    return list.slice().sort((a, b) => (b.votes - a.votes) || (a.no - b.no));
+  }
+
+  _matchResetVotes() {
+    const M = this.state.match;
+    for (const w of M.works) w.votes = 0;
+    this.matchBallots = Object.create(null);
+    M.vote = { open: false, closesAt: 0, remain: 0, total: 0, ballots: 0, dm: { accepted: 0, dup: 0, outsider: 0, invalid: 0, over: 0, cheat: 0 } };
+    M.result = [];
+  }
+
+  /** 开始（或重开）第一轮展示 */
+  _matchStart() {
+    const M = this.state.match;
+    if (!this._matchDir()) return { ok: false, error: '先选一个比赛文件夹' };
+    if (!M.works.length) return { ok: false, error: '这个文件夹里还没有作品' };
+    if (M.works.some((w) => !w.no)) return { ok: false, error: '还有作品没编号，先点「参赛整备」' };
+    if (!M.rounds.length) return { ok: false, error: '先设赛程，比如 50、30、10、3、1' };
+    const alive = this._matchAlive();
+    if (!alive.length) {
+      // 一轮都没走过就全都在场上
+      for (const w of M.works) w.alive = true;
+    }
+    if (M.round < 0) M.round = 0;
+    this._matchResetVotes();
+    M.finished = false;
+    M.phase = 'showing';
+    M.showAt = 0;
+    M.showNo = this._matchAlive()[0].no;
+    this._matchTickAt = Date.now();
+    M.note = '第 ' + (M.round + 1) + ' 轮展示开始，' + this._matchAlive().length + ' 个作品上场';
+    this.state.scene = 'match';
+    this._save();
+    this.touch();
+    return { ok: true, match: this.matchView() };
+  }
+
+  /** 展示往前走一格；走到头就自动落到瀑布墙 */
+  _matchAdvance(dir) {
+    const M = this.state.match;
+    const alive = this._matchAlive();
+    if (!alive.length) return { ok: false, error: '本轮没有作品' };
+    let at = (M.showAt | 0) + (dir | 0 || 1);
+    if (at >= alive.length) {
+      M.phase = 'wall';
+      M.showAt = -1;
+      M.note = '展示完毕，瀑布墙走起';
+      this._matchTickAt = Date.now();
+      this.touch();
+      return { ok: true, atWall: true };
+    }
+    if (at < 0) at = 0;
+    M.showAt = at;
+    M.showNo = alive[at].no;
+    this._matchTickAt = Date.now();
+    this.touch();
+    return { ok: true, at, no: M.showNo };
+  }
+
+  _matchWall() {
+    const M = this.state.match;
+    if (M.phase === 'idle') return { ok: false, error: '还没开始，先点「开始展示」' };
+    M.phase = 'wall';
+    M.showAt = -1;
+    M.note = '切到瀑布墙';
+    this.touch();
+    return { ok: true };
+  }
+
+  /**
+   * 开票。票数是按轮独立的：每开一次就把本轮的票清零重来。
+   * secs 给了就到点自动收，没给就等主持人手动结束。
+   */
+  _matchVoteOpen(secs) {
+    const M = this.state.match;
+    if (M.phase !== 'wall' && M.phase !== 'result') return { ok: false, error: '还没到投票这一步，先让大家看完作品' };
+    this._matchResetVotes();
+    const n = Math.max(1, Math.min(20, Number(M.perVote) || 1));
+    M.perVote = n;
+    M.vote.open = true;
+    M.vote.closesAt = secs ? Date.now() + secs * 1000 : 0;
+    M.phase = 'voting';
+    M.note = '第 ' + (M.round + 1) + ' 轮投票开始，每人 ' + n + ' 票';
+    this.touch();
+    return { ok: true, match: this.matchView() };
+  }
+
+  /** 收票：按票数排好放上得分墙。谁晋级不在这里定，点「下一轮」才落定 */
+  _matchVoteClose() {
+    const M = this.state.match;
+    if (!M.vote.open && M.phase !== 'voting') return { ok: false, error: '现在没在投票' };
+    M.vote.open = false;
+    M.vote.closesAt = 0;
+    const alive = this._matchAlive();
+    const sorted = this._matchSorted(alive);
+    const quota = M.rounds[M.round] || 1;
+    M.result = sorted.map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: i < quota }));
+    M.sortDesc = true;
+    M.phase = 'result';
+    M.note = '投票结束，' + M.vote.total + ' 票，' + M.vote.ballots + ' 人投了';
+    this.touch();
+    return { ok: true, match: this.matchView() };
+  }
+
+  /** 落定晋级，开下一轮 */
+  _matchNextRound() {
+    const M = this.state.match;
+    if (M.phase !== 'result') return { ok: false, error: '这一轮还没结束' };
+    if (M.finished) return { ok: false, error: '赛程已经走完了' };
+    const alive = this._matchSorted(this._matchAlive());
+    const quota = M.rounds[M.round] || 1;
+    const winners = alive.slice(0, quota);
+    const keep = new Set(winners.map((w) => w.no));
+    for (const w of M.works) w.alive = keep.has(w.no);
+    M.history.push({
+      round: M.round,
+      in: alive.length,
+      out: winners.length,
+      winners: winners.map((w) => ({ no: w.no, name: w.name, votes: w.votes })),
+      at: Date.now(),
+    });
+    const last = M.round >= M.rounds.length - 1 || winners.length <= 1;
+    if (last) {
+      M.finished = true;
+      M.phase = 'result';
+      M.result = winners.map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: i === 0 }));
+      M.note = winners.length === 1
+        ? '冠军：' + this._matchPad(winners[0].no) + ' ' + winners[0].name
+        : '赛程走完了，这一轮晋级 ' + winners.length + ' 个';
+      this._save();
+      this.touch();
+      return { ok: true, finished: true, match: this.matchView() };
+    }
+    M.round += 1;
+    this._matchResetVotes();
+    M.phase = 'showing';
+    M.showAt = 0;
+    M.showNo = this._matchAlive()[0].no;
+    this._matchTickAt = Date.now();
+    M.note = '第 ' + (M.round + 1) + ' 轮开始，' + winners.length + ' 个作品晋级';
+    this._save();
+    this.touch();
+    return { ok: true, match: this.matchView() };
+  }
+
+  _matchStop() {
+    const M = this.state.match;
+    M.phase = 'idle';
+    M.vote.open = false;
+    M.showAt = -1;
+    M.note = '已停下';
+    this.touch();
+    return { ok: true };
+  }
+
+  /**
+   * 弹幕投搭配赛的票。
+   * 一条弹幕里可以写好几个编号：「001」「001 005」「1、3」都认。
+   * 每人每轮有配额，超了就丢掉后面的——但控制台发的那条（作弊）不设上限，
+   * 彩排时一个人也能把整轮流程跑通。
+   */
+  castMatchBallot(text, name, uid, meta) {
+    meta = meta || {};
+    const M = this.state.match;
+    if (!M.vote.open || M.phase !== 'voting') return { took: false, why: 'closed' };
+    const aliveNos = new Set(this._matchAlive().map((w) => w.no));
+    const picks = [];
+    const re = /\d{1,3}/g;
+    let m;
+    const s = String(text || '');
+    while ((m = re.exec(s))) {
+      const n = parseInt(m[0], 10);
+      if (!aliveNos.has(n) || picks.includes(n)) continue;
+      picks.push(n);
+    }
+    if (!picks.length) {
+      M.vote.dm.invalid += 1;
+      return { took: false, why: 'invalid' };
+    }
+    const cheat = !!meta.cheat;
+    const key = cheat
+      ? 'cheat:' + Math.random().toString(36).slice(2, 8)
+      : (String(uid || '').trim() || ('n:' + String(name || '').trim().toLowerCase()));
+    const quota = Math.max(1, Math.min(20, Number(M.perVote) || 1));
+    let slot = this.matchBallots[key];
+    if (!slot) {
+      slot = this.matchBallots[key] = { picks: [], at: Date.now(), name: String(name || '').slice(0, 12), cheat };
+    }
+    const room = cheat ? Infinity : quota - slot.picks.length;
+    const take = picks.filter((n) => !slot.picks.includes(n)).slice(0, room === Infinity ? picks.length : Math.max(0, room));
+    if (!take.length) {
+      M.vote.dm.over += 1;
+      return { took: false, why: 'over' };
+    }
+    for (const n of take) {
+      slot.picks.push(n);
+      const w = M.works.find((x) => x.no === n);
+      if (w) w.votes += 1;
+    }
+    slot.at = Date.now();
+    M.vote.total += take.length;
+    M.vote.ballots = Object.keys(this.matchBallots).length;
+    if (cheat) M.vote.dm.cheat += 1;
+    else M.vote.dm.accepted += 1;
+    this._save();
+    this._voteTouch();
+    return { took: true, why: 'ok', picks: take };
+  }
+
+  /** 给控制台和大屏看的搭配赛视图：作品别一条条全推给大屏以外的场景 */
+  matchView() {
+    const M = this.state.match;
+    const alive = this._matchAlive();
+    return {
+      kind: M.kind, folder: M.folder, folders: M.folders, rounds: M.rounds, round: M.round,
+      perVote: M.perVote, hold: M.hold, anim: M.anim, phase: M.phase, total: M.total,
+      showAt: M.showAt, showNo: M.showNo, finished: !!M.finished, note: M.note,
+      sortDesc: M.sortDesc, result: M.result, history: M.history,
+      aliveCount: alive.length,
+      vote: Object.assign({}, M.vote, { remain: M.vote.closesAt ? Math.max(0, M.vote.closesAt - Date.now()) : 0 }),
+      works: M.works.map((w) => ({ no: w.no, name: w.name, file: w.file, cover: w.cover, alive: w.alive, votes: w.votes })),
+    };
   }
 
   // ---------- PPT 预转 ----------
@@ -862,6 +1342,20 @@ class Store {
         this.touch();
       }
 
+      // 搭配赛：投票到点自动收，展示到点自动翻页。
+      // 视频不靠时长推——大屏播完会回报「ended」，这里的 5 分钟只是兜底，防解码失败卡死
+      const M = S.match;
+      if (M) {
+        if (M.vote.open && M.vote.closesAt && Date.now() >= M.vote.closesAt) this._matchVoteClose();
+        if (M.phase === 'showing' && S.scene === 'match') {
+          const gap = M.kind === 'video' ? 300000 : Math.max(2, M.hold || 8) * 1000;
+          if (Date.now() - (this._matchTickAt || 0) >= gap) {
+            this._matchTickAt = Date.now();
+            this._matchAdvance(1);
+          }
+        }
+      }
+
       if (!S.image.autoplay || S.scene !== 'image') return;
       const q = (S.queues && S.queues.image) || [];
       const n = q.length || S.media.images.length;
@@ -955,6 +1449,22 @@ class Store {
           t.url = String(raw.streams.url || '').slice(0, 2000);
           t.deviceId = String(raw.streams.deviceId || '').slice(0, 200);
           t.deviceLabel = String(raw.streams.deviceLabel || '').slice(0, 120);
+        }
+        if (raw.match && typeof raw.match === 'object') {
+          const M = this.state.match;
+          if (MATCH_KINDS.includes(raw.match.kind)) M.kind = raw.match.kind;
+          if (typeof raw.match.folder === 'string' && !raw.match.folder.includes('..') && !/[\\/]/.test(raw.match.folder)) {
+            M.folder = raw.match.folder.slice(0, 120);
+          }
+          if (Array.isArray(raw.match.rounds)) {
+            M.rounds = raw.match.rounds
+              .map((n) => Math.round(Number(n)))
+              .filter((n) => Number.isFinite(n) && n >= 1 && n <= 999)
+              .slice(0, 5);
+          }
+          if (raw.match.perVote) M.perVote = Math.max(1, Math.min(20, Math.round(Number(raw.match.perVote)) || 1));
+          if (raw.match.hold) M.hold = Math.max(2, Math.min(120, Math.round(Number(raw.match.hold)) || 8));
+          if (MATCH_ANIMS.includes(raw.match.anim)) M.anim = raw.match.anim;
         }
         if (raw.quiz && typeof raw.quiz === 'object') {
           const Q = this.state.quiz;
@@ -1471,6 +1981,16 @@ class Store {
           view: this.state.skin.view,
           off: this._skinOff,
         },
+        // 搭配赛只存设定：作品、票、轮次都是现场状态，重启重新扫文件夹就好，
+        // 把一百个作品的票数写进存档反而容易跟磁盘对不上
+        match: {
+          kind: this.state.match.kind,
+          folder: this.state.match.folder,
+          rounds: this.state.match.rounds,
+          perVote: this.state.match.perVote,
+          hold: this.state.match.hold,
+          anim: this.state.match.anim,
+        },
         layers: this.state.layers,
         savedAt: nowIso(),
       };
@@ -1586,6 +2106,8 @@ class Store {
       emotes: this._emoteKeys.length,
     };
     s.bili = this.biliView();
+    // 搭配赛：控制台要看作品编号、大屏要按编号找图，两边都从这一份拿
+    s.match = this.matchView();
     s.serverTime = Date.now();
     // 剩余毫秒由服务端算好，大屏拿它直接倒，不用去猜两边时钟差
     if (s.vote) s.vote.remain = s.vote.endsAt ? Math.max(0, s.vote.endsAt - s.serverTime) : 0;
@@ -1655,6 +2177,10 @@ class Store {
     // 但票得算进去。放到准入后面判，那个开关就等于没开
     if (this.state.vote.open && (source === 'bili' || meta.ballot)) {
       this.castBallot(clean, who, uid || (meta.ballot ? 'rehearsal:' + who : ''));
+    }
+    // 搭配赛投票也一样要在准入之前：名单外的人弹幕上不了墙，但票得算进去
+    if (this.state.match && this.state.match.vote.open) {
+      this.castMatchBallot(clean, who, uid, { cheat: !!meta.cheat, via: source });
     }
     // 抢答同理，也要在准入之前判。三个来源都认：直播间、手机页、主持人本机试的
     if (this.state.quiz.open || this.state.quiz.winner) {
@@ -1979,7 +2505,7 @@ class Store {
     switch (cmd) {
       // 场景
       case 'set_scene': {
-        const allowed = ['standby', 'danmaku', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'live'];
+        const allowed = ['standby', 'danmaku', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'live', 'match'];
         if (!allowed.includes(args.scene)) return { ok: false, error: '未知场景' };
         // 没东西可播就没得投，与其切过去一片黑，不如直接说清楚
         if (args.scene === 'live') {
@@ -1996,6 +2522,92 @@ class Store {
         if (args.scene !== 'mv') S.mv.playing = false;
         this.touch();
         return { ok: true };
+      }
+      // 搭配赛：一个文件夹一项比赛，整备 → 展示 → 瀑布墙 → 投票 → 得分墙 → 下一轮
+      case 'match': {
+        const M = this.state.match;
+        const a = args.action || 'view';
+        if (a === 'scan') {
+          const folders = this._scanMatchFolders();
+          this.touch();
+          return { ok: true, folders };
+        }
+        if (a === 'open') {
+          const folder = String(args.folder || '');
+          if (!this._matchDir(folder)) return { ok: false, error: '找不到这个文件夹，点「重扫媒体」再看一眼' };
+          if (MATCH_KINDS.includes(args.kind)) M.kind = args.kind;
+          M.folder = folder;
+          M.round = -1;
+          M.phase = 'idle';
+          M.finished = false;
+          M.showAt = -1;
+          M.history = [];
+          this._matchResetVotes();
+          this._matchSync(true, true);
+          M.note = '选了「' + folder + '」，' + M.total + ' 个' + (M.kind === 'video' ? '视频' : '照片') + '，还没整备';
+          this._save();
+          this.touch();
+          return { ok: true, match: this.matchView() };
+        }
+        if (a === 'config') {
+          if (MATCH_KINDS.includes(args.kind)) {
+            M.kind = args.kind;
+            this._matchSync(true, true);
+            M.round = -1;
+            M.phase = 'idle';
+            M.finished = false;
+            M.showAt = -1;
+          }
+          if (args.rounds !== undefined) {
+            const raw = Array.isArray(args.rounds) ? args.rounds : String(args.rounds || '').split(/[,，\s]+/);
+            const list = raw.map((x) => Math.round(Number(x))).filter((n) => Number.isFinite(n) && n >= 1 && n <= 999).slice(0, 5);
+            M.rounds = list;
+          }
+          if (args.perVote !== undefined) M.perVote = Math.max(1, Math.min(20, Math.round(Number(args.perVote)) || 1));
+          if (args.hold !== undefined) M.hold = Math.max(2, Math.min(120, Math.round(Number(args.hold)) || 8));
+          if (args.anim !== undefined && MATCH_ANIMS.includes(args.anim)) M.anim = args.anim;
+          M.note = '赛程 ' + (M.rounds.length ? M.rounds.join(' → ') : '还没设')
+            + '，每人 ' + M.perVote + ' 票，每张 ' + M.hold + ' 秒';
+          this._save();
+          this.touch();
+          return { ok: true, match: this.matchView() };
+        }
+        if (a === 'prep') return this._matchPrep();
+        if (a === 'start') return this._matchStart();
+        if (a === 'next') return this._matchAdvance(1);
+        if (a === 'prev') return this._matchAdvance(-1);
+        if (a === 'wall') return this._matchWall();
+        if (a === 'vote_open') return this._matchVoteOpen(args.secs);
+        if (a === 'vote_close') return this._matchVoteClose();
+        if (a === 'next_round') return this._matchNextRound();
+        if (a === 'stop') return this._matchStop();
+        if (a === 'sort') {
+          const desc = args.desc !== false;
+          M.sortDesc = desc;
+          const list = (M.result && M.result.length ? M.result : this._matchSorted(this._matchAlive())
+            .map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: i < (M.rounds[M.round] || 1) })));
+          M.result = list.sort((x, y) => (desc ? (y.votes - x.votes) : (x.votes - y.votes)) || (x.no - y.no));
+          this.touch();
+          return { ok: true, match: this.matchView() };
+        }
+        if (a === 'reset') {
+          this._matchResetVotes();
+          M.round = -1;
+          M.phase = 'idle';
+          M.finished = false;
+          M.showAt = -1;
+          M.history = [];
+          M.note = '已重置，票和轮次都清空了';
+          this._save();
+          this.touch();
+          return { ok: true, match: this.matchView() };
+        }
+        // 大屏报「这个视频播完了」：按播完算，比等固定时长准
+        if (a === 'ended') {
+          if (M.phase === 'showing' && M.kind === 'video') return this._matchAdvance(1);
+          return { ok: true };
+        }
+        return { ok: false, error: '未知的搭配赛操作：' + a };
       }
       case 'panic': {
         S.scene = args.mode === 'black' ? 'black' : 'standby';
@@ -2898,6 +3510,19 @@ class Store {
 
   reportPlayback(data) {
     if (!data) return;
+    // 搭配赛的视频播完了：按播完翻页，比掐固定秒数准。
+    // 同一个编号两秒内只认一次，免得 ended 连发两遍直接跳掉一个作品
+    if (data.matchEnded) {
+      const M = this.state.match;
+      const no = Number(data.matchEnded) || 0;
+      if (M && M.phase === 'showing' && M.kind === 'video' && (!no || no === M.showNo)) {
+        const g = this._matchEndGuard;
+        if (!g || g.no !== M.showNo || Date.now() - g.at > 2000) {
+          this._matchEndGuard = { no: M.showNo, at: Date.now() };
+          this._matchAdvance(1);
+        }
+      }
+    }
     if (data.perf) {
       // 大屏自己报的帧率和 DOM 数，只在 ?perf=1 时上报
       this.perf = {

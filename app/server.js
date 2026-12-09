@@ -506,9 +506,12 @@ async function handle(req, res) {
     if (text.length > 40) return sendJson(res, 400, { ok: false, error: '最多四十个字' });
     // ballot: 彩排用。手机页发的话不算弹幕票，但主持人想试投票链路时能顶一条
     // admin: 本机控制台发的那条算主持人自己发的，不受名单限制（彩排、试题都靠它）
+    // cheat: 搭配赛彩排专用。控制台发的那条不看每人配额，一个人也能把整轮票走完，
+    //        而且控制台会把它署名成「作弊」，大屏上一眼能看出是测试数据
     const msg = store.pushDanmaku(text, body.name, 'wall', {
       ballot: body.ballot === true,
       admin: isLocal(req),
+      cheat: body.cheat === true && isLocal(req),
     });
     if (!msg) return sendJson(res, 400, { ok: false, error: '内容为空' });
     return sendJson(res, 200, { ok: true, msg });
@@ -556,6 +559,34 @@ async function handle(req, res) {
       })),
       round: (s.draw && s.draw.round) || 0,
     });
+  }
+
+  // 搭配赛封面：控制台在本机浏览器里把视频截一帧传上来，落到
+  // media/match/<文件夹>/_cover/<作品名>.jpg。不用 ffmpeg——浏览器本来就会解码
+  if (method === 'POST' && p === '/api/match/cover') {
+    const body = await readBody(req, 8 * 1024 * 1024);
+    if (!body) return sendJson(res, 413, { ok: false, error: '这张图太大了，压小一点再传' });
+    if (!isLocal(req) && body.token !== CONTROL_TOKEN) return sendJson(res, 403, { ok: false, error: '没有控制权限' });
+    const folder = String(body.folder || '');
+    const file = String(body.file || '');
+    const grabbed = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ''));
+    if (!grabbed) return sendJson(res, 400, { ok: false, error: '要一张 jpeg 或 png 的 base64 图片' });
+    if (!folder || folder.includes('..') || /[\\/]/.test(folder)) return sendJson(res, 400, { ok: false, error: '文件夹名不对' });
+    if (!file || file.includes('..') || /[\\/]/.test(file)) return sendJson(res, 400, { ok: false, error: '文件名不对' });
+    const dir = path.join(ROOT, 'media', 'match', folder);
+    const src = path.join(dir, file);
+    if (!insideDir(src, dir) || !fs.existsSync(src)) return sendJson(res, 404, { ok: false, error: '找不到这个视频' });
+    const base = file.replace(/\.[^.]+$/, '');
+    const ext = grabbed[1] === 'jpeg' ? '.jpg' : '.' + grabbed[1];
+    const coverName = base + ext;
+    try {
+      fs.mkdirSync(path.join(dir, '_cover'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '_cover', coverName), Buffer.from(grabbed[2], 'base64'));
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: '封面写不进去：' + e.message });
+    }
+    const r = store._matchSetCover(file, '_cover/' + coverName);
+    return sendJson(res, r.ok ? 200 : 400, r);
   }
 
   // 大屏回报播放状态

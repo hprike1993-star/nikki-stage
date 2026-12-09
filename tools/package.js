@@ -27,6 +27,7 @@ const KEEP = [
   path.join('media', 'mv'),
   path.join('media', 'ppt'),
   path.join('media', 'emote'),
+  path.join('media', 'match'),
   'start.bat', 'open_screen.bat',
   'README.md', 'CHANGELOG.md', 'version.json',
 ];
@@ -62,9 +63,34 @@ const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'nikki-pack-'));
 const stage = path.join(staging, NAME);
 fs.mkdirSync(stage, { recursive: true });
 
+// 有些目录里是用户自己的大素材（一个视频几百兆很正常），发布包只带小示例，
+// 免得打出来的包比硬盘还大
+const SMALL_ONLY = { [path.join('media', 'mv')]: 20 * 1024 * 1024 };
+
 for (const item of KEEP) {
   const src = path.join(ROOT, item);
   if (!fs.existsSync(src)) { console.warn('跳过（没有这个文件）：' + item); continue; }
+  if (SMALL_ONLY[item]) {
+    const cap = SMALL_ONLY[item];
+    fs.mkdirSync(path.join(stage, item), { recursive: true });
+    for (const f of fs.readdirSync(src)) {
+      const one = path.join(src, f);
+      if (!fs.statSync(one).isFile()) continue;
+      if (fs.statSync(one).size > cap) { console.log('跳过（素材太大，不进发布包）：' + f); continue; }
+      fs.copyFileSync(one, path.join(stage, item, f));
+    }
+    continue;
+  }
+  // 搭配赛素材是每场活动自己的，几千张图、几百兆都是常事，包里只留目录和说明。
+  // 要带素材的活动，自己把文件夹拷过去就行
+  if (item === path.join('media', 'match')) {
+    fs.mkdirSync(path.join(stage, item), { recursive: true });
+    for (const f of fs.readdirSync(src)) {
+      const one = path.join(src, f);
+      if (fs.statSync(one).isFile()) fs.copyFileSync(one, path.join(stage, item, f));
+    }
+    continue;
+  }
   copyTree(src, path.join(stage, item));
 }
 
@@ -90,6 +116,7 @@ fs.writeFileSync(path.join(stage, 'START-HERE.txt'), '\ufeff' + [
   '',
   'media/images、media/mv 带了两个示例文件可以先试手；media/music、media/ppt',
   '是空的（里面有说明），把自己的素材放进去，在控制台左下角点「重扫媒体」。',
+  '搭配赛的素材放 media/match 下，一个文件夹一项比赛（里面写着约定）。',
   '名单页点「导入预置名单」能导入自带的大喵家族范例；白名单留空了，',
   '到控制台的「名单」页导入，导入框里有 CSV 范例可以下载照着填。',
   '',

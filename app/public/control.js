@@ -263,6 +263,9 @@ function render(s) {
   // 竞猜
   renderQuiz(s.quiz);
 
+  // 搭配赛
+  renderMatchPage(s.match);
+
   // 节目单
   renderProgram(s.program);
 
@@ -613,6 +616,212 @@ function renderQuiz(q) {
     + `<span>${esc(a.q)}　答：${esc(a.a)}</span><em>${fmtAt(a.at)}</em>`));
 }
 
+/* ---------- 搭配赛 ----------
+   控制台这边只负责下命令和把赛况摊开给人看。
+   整备后如果有视频没封面，就在本机浏览器里截一帧传上去——不装 ffmpeg 也能有封面。 */
+let mtVoteEnd = 0;
+let mtVoteSecs = 0;
+
+function mtPad(n) { return String(n || 0).padStart(3, '0'); }
+
+function renderMatchPage(M) {
+  if (!M) return;
+  const sel = $('mtFolder');
+  const sig = (M.folders || []).map((f) => f.name + ':' + f.photo + ':' + f.video).join('|');
+  // 下拉只在文件夹本身变了才重建，不然选到一半会被刷回去
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.innerHTML = '<option value="">（选一个比赛文件夹）</option>'
+      + (M.folders || []).map((f) => '<option value="' + esc(f.name) + '">'
+        + esc(f.name) + ' · 图 ' + f.photo + ' / 视频 ' + f.video + '</option>').join('');
+  }
+  if (sel.value !== (M.folder || '')) sel.value = M.folder || '';
+
+  document.querySelectorAll('[data-mtk]').forEach((b) => {
+    b.classList.toggle('primary', b.dataset.mtk === M.kind);
+  });
+
+  const phaseText = {
+    idle: '没开始', prep: '整备完了', showing: '正在展示', wall: '瀑布墙',
+    voting: '投票中', result: '本轮结果',
+  }[M.phase] || M.phase;
+  $('mtMeta').textContent = (M.folder ? M.folder + ' · ' : '还没选文件夹')
+    + (M.total || 0) + ' 个作品 · ' + phaseText
+    + (M.round >= 0 ? ' · 第 ' + (M.round + 1) + ' 轮' : '');
+
+  // 输入框别在人家打字的时候回填
+  if (document.activeElement !== $('mtRounds')) $('mtRounds').value = (M.rounds || []).join(',');
+  if (document.activeElement !== $('mtHold')) $('mtHold').value = M.hold || 8;
+  if (document.activeElement !== $('mtPerVote')) $('mtPerVote').value = M.perVote || 1;
+  if ($('mtAnim').value !== M.anim) $('mtAnim').value = M.anim || 'lr';
+
+  const V = M.vote || {};
+  mtVoteEnd = V.open && V.closesAt ? V.closesAt : 0;
+  $('mtSort').textContent = M.sortDesc ? '得分墙：票多在前' : '得分墙：票少在前';
+  $('mtNote').textContent = M.note || '选文件夹 → 参赛整备 → 开始展示。';
+
+  const alive = (M.works || []).filter((w) => w.alive).length;
+  $('mtStat').textContent = '本轮 ' + alive + ' 个上场 · 已收 ' + (V.total || 0) + ' 票'
+    + ' · ' + (V.ballots || 0) + ' 人投了'
+    + (V.dm && V.dm.over ? ' · 超票 ' + V.dm.over : '')
+    + (V.dm && V.dm.invalid ? ' · 无效 ' + V.dm.invalid : '');
+
+  // 作品清单：编号、名字、票数、还在不在场上
+  const rows = (M.works || []).map((w) => {
+    const on = w.alive ? '' : ' <em style="opacity:.45">已淘汰</em>';
+    const votes = (M.phase === 'voting' || M.phase === 'result') && w.alive
+      ? ' · <em>' + (w.votes || 0) + ' 票</em>' : '';
+    return '<div class="item"><b>' + mtPad(w.no) + '</b><span>' + esc(w.name) + votes + on + '</span></div>';
+  });
+  $('mtList').innerHTML = rows.length ? rows.join('') : '<div class="item"><span>这个文件夹里还没有作品</span></div>';
+}
+
+// 倒计时自己跳，不用等推送
+setInterval(() => {
+  const el = $('mtVoteLeft');
+  if (!el) return;
+  if (!mtVoteEnd) { el.textContent = ''; return; }
+  const left = Math.max(0, mtVoteEnd - Date.now());
+  el.textContent = '剩 ' + Math.floor(left / 60000) + ':'
+    + String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
+}, 500);
+
+/** 把一批视频各截一帧当封面。浏览器本来就会解码，不用额外装东西 */
+async function mtGrabCovers(list, folder) {
+  let done = 0;
+  for (const w of list) {
+    try {
+      const url = '/media/match/' + encodeURIComponent(folder) + '/'
+        + String(w.file).split('/').map(encodeURIComponent).join('/');
+      const v = document.createElement('video');
+      v.src = url; v.muted = true; v.preload = 'auto';
+      v.style.cssText = 'position:fixed;left:-9999px;width:2px;height:2px;opacity:0';
+      document.body.appendChild(v);
+      await new Promise((res, rej) => {
+        const to = setTimeout(() => rej(new Error('timeout')), 20000);
+        v.onloadeddata = () => { clearTimeout(to); res(); };
+        v.onerror = () => { clearTimeout(to); rej(new Error('load')); };
+      });
+      // 截中间一点的位置，片头常常是黑的
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+      v.currentTime = dur ? Math.min(dur * 0.4, dur - 0.1) : 0;
+      await new Promise((res) => {
+        const to = setTimeout(res, 4000);
+        v.onseeked = () => { clearTimeout(to); res(); };
+      });
+      const w0 = v.videoWidth || 640;
+      const h0 = v.videoHeight || 360;
+      const scale = Math.min(1, 640 / w0);
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, Math.round(w0 * scale));
+      c.height = Math.max(2, Math.round(h0 * scale));
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.72);
+      await fetch('/api/match/cover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder, file: w.file, dataUrl, token: TOKEN }),
+      });
+      done += 1;
+    } catch (e) {
+      // 一个截不出来不影响别的，最后统一报数
+      toast('「' + w.name + '」封面没截出来，那个位置会显示编号占位', true);
+    }
+    // 收尾：把临时 video 摘掉，别攒一堆在页面里
+    const junk = document.querySelectorAll('video[style*="-9999px"]');
+    junk.forEach((x) => x.remove());
+  }
+  if (done) toast('给 ' + done + ' 个视频截好了封面');
+  return done;
+}
+
+$('mtScan').addEventListener('click', async () => {
+  const r = await send('match', { action: 'scan' });
+  if (r.ok) toast('扫到 ' + ((r.folders || []).length) + ' 个比赛文件夹');
+});
+
+$('mtFolder').addEventListener('change', async () => {
+  const folder = $('mtFolder').value;
+  if (!folder) return;
+  const kind = state && state.match ? state.match.kind : 'photo';
+  const r = await send('match', { action: 'open', folder, kind });
+  if (r && r.ok) toast('选了「' + folder + '」，' + ((r.match && r.match.total) || 0) + ' 个作品，还没整备');
+});
+
+document.querySelectorAll('[data-mtk]').forEach((b) => {
+  b.addEventListener('click', () => send('match', { action: 'config', kind: b.dataset.mtk }));
+});
+
+$('mtRoundsSave').addEventListener('click', async () => {
+  const r = await send('match', { action: 'config', rounds: $('mtRounds').value });
+  if (r && r.ok) toast('赛程：' + (r.match.rounds.join(' → ') || '空'));
+});
+
+$('mtConfigSave').addEventListener('click', async () => {
+  const r = await send('match', {
+    action: 'config',
+    rounds: $('mtRounds').value,
+    hold: Number($('mtHold').value),
+    anim: $('mtAnim').value,
+    perVote: Number($('mtPerVote').value),
+  });
+  if (r && r.ok) toast('设置存好了');
+});
+
+$('mtPrep').addEventListener('click', async () => {
+  const r = await send('match', { action: 'prep' });
+  if (!r || !r.ok) return;
+  toast('整备完成：' + r.total + ' 个作品' + (r.renamed ? '，改了 ' + r.renamed + ' 个文件名' : ''));
+  if (r.needCovers && r.needCovers.length) {
+    toast('正在给 ' + r.needCovers.length + ' 个视频截封面，稍等一下');
+    await mtGrabCovers(r.needCovers, (state && state.match && state.match.folder) || $('mtFolder').value);
+  }
+});
+
+$('mtStart').addEventListener('click', async () => {
+  const r = await send('match', { action: 'start' });
+  if (r && r.ok) toast('第 ' + (r.match.round + 1) + ' 轮开始');
+});
+
+$('mtPrev').addEventListener('click', () => send('match', { action: 'prev' }));
+$('mtNext').addEventListener('click', () => send('match', { action: 'next' }));
+$('mtWallBtn').addEventListener('click', () => send('match', { action: 'wall' }));
+$('mtStop').addEventListener('click', () => send('match', { action: 'stop' }));
+
+document.querySelectorAll('[data-mtt]').forEach((b) => {
+  b.addEventListener('click', () => {
+    mtVoteSecs = Number(b.dataset.mtt) || 0;
+    document.querySelectorAll('[data-mtt]').forEach((x) => x.classList.toggle('primary', x === b));
+    toast(mtVoteSecs ? '倒计时 ' + mtVoteSecs + ' 秒，点「开始投票」就生效' : '不计时，等你手动结束');
+  });
+});
+
+$('mtVoteOpen').addEventListener('click', async () => {
+  const r = await send('match', { action: 'vote_open', secs: mtVoteSecs });
+  if (r && r.ok) toast('投票开始，每人 ' + r.match.perVote + ' 票');
+});
+
+$('mtVoteClose').addEventListener('click', async () => {
+  const r = await send('match', { action: 'vote_close' });
+  if (r && r.ok) toast('统计完了：' + r.match.vote.total + ' 票');
+});
+
+$('mtNextRound').addEventListener('click', async () => {
+  const r = await send('match', { action: 'next_round' });
+  if (r && r.ok) toast(r.finished ? (r.match.note || '赛程走完') : ('第 ' + (r.match.round + 1) + ' 轮开始'));
+});
+
+$('mtReset').addEventListener('click', async () => {
+  if (!confirm('整场重置？票和轮次都清空，作品编号和文件不动。')) return;
+  await send('match', { action: 'reset' });
+  toast('已重置');
+});
+
+$('mtSort').addEventListener('click', () => {
+  const desc = state && state.match ? !state.match.sortDesc : true;
+  send('match', { action: 'sort', desc });
+});
+
 /* ---------- 交互绑定 ---------- */
 document.querySelectorAll('#sceneGrid button').forEach((b) => {
   b.addEventListener('click', () => send('set_scene', { scene: b.dataset.scene }));
@@ -927,9 +1136,11 @@ $('dmInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendDan
 async function sendDanmaku() {
   const text = $('dmInput').value.trim();
   if (!text) return;
+  // 控制台发的这条一律署名「作弊」并带上 cheat：
+  // 搭配赛彩排时一个人就能把一整轮票投完，上台前大屏上也一眼认得出是测试数据
   const r = await fetch('/api/wall/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, name: '主持人' }),
+    body: JSON.stringify({ text, name: '作弊', cheat: true }),
   });
   const j = await r.json().catch(() => ({ ok: false }));
   if (j.ok) { $('dmInput').value = ''; }
