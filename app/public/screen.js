@@ -843,13 +843,15 @@ function renderMatchVote(M) {
   mtVote.classList.add('on');
   const left = Math.max(0, Math.ceil((V.remain || 0) / 1000));
   mtVoteT.textContent = V.closesAt ? '投票中 · ' + fmtDur(left) : '投票中';
-  mtVoteHow.textContent = '发作品编号给喜欢的，每人 ' + (M.perVote || 1) + ' 票 · 已收 ' + (V.total || 0) + ' 票';
+  mtVoteHow.textContent = '发作品编号给喜欢的，每人 ' + (M.perVote || 1) + ' 票'
+    + (M.allowRepeat ? '（同一个作品可以重复投）' : '')
+    + ' · 已收 ' + (V.total || 0) + ' 票';
 }
 
 function renderMatchShow(M) {
   const on = M.phase === 'showing';
-  mtStage.classList.toggle('on', on);
   if (!on) {
+    mtStage.classList.remove('on');
     mtSig = '';
     clearTimeout(mtNoTimer);
     mtNoCard.classList.remove('on');
@@ -862,20 +864,26 @@ function renderMatchShow(M) {
   if (sig === mtSig) return;
   mtSig = sig;
 
-  // 先亮 1 秒编号，再上作品。编号卡是给台下人记号的，别一上来就糊在一起
+  // 编号卡亮起来之前，先把这一件的画面换好。以前是先亮编号、1 秒后才换图，
+  // 那 1 秒里编号卡底下还露着上一张，台下会以为「这个号就是那张图」。
+  // 现在先把旧画面收掉、新画面装好，编号卡一撤就是它自己。
   clearTimeout(mtNoTimer);
   mtBadge.textContent = mtPad(w.no);
   mtCap.textContent = w.name || '';
   mtStage.classList.remove('play');
+  mtStage.classList.remove('on');
+  mtLoadWork(w, M);
   mtNoCardNo.textContent = mtPad(w.no);
   mtNoCard.classList.add('on');
   mtNoTimer = setTimeout(() => {
     mtNoCard.classList.remove('on');
-    mtShowWork(w, M);
+    mtStage.classList.add('on');
+    mtPlayWork(w, M);
   }, 1000);
 }
 
-function mtShowWork(w, M) {
+/** 只把这一件的图/视频装进舞台，不点亮、不放动画 */
+function mtLoadWork(w, M) {
   const url = mtUrl(w.file);
   mtStage.dataset.anim = M.anim || 'lr';
   const isVideo = M.kind === 'video';
@@ -893,14 +901,23 @@ function mtShowWork(w, M) {
         body: JSON.stringify({ matchEnded: w.no }),
       }).catch(() => {});
     };
-    tryPlay(mtVid);
   } else {
     if (mtVid.onended) mtVid.onended = null;
     mtVid.pause();
     mtVid.classList.remove('on');
     mtVid.removeAttribute('src');
+    // 同一张图重复上屏时先清掉再设，不然浏览器不认为「换图了」
     mtImg.classList.add('on');
-    mtImg.src = url;
+    if (mtImg.getAttribute('src') !== url) mtImg.src = url;
+  }
+}
+
+/** 编号卡撤下、舞台点亮时才走这一下：入场动画 + 视频从第一帧播 */
+function mtPlayWork(w, M) {
+  const isVideo = M.kind === 'video';
+  if (isVideo) {
+    mtVid.currentTime = 0;
+    tryPlay(mtVid);
   }
   // 重置一次动画：同一个 class 连着加不会重播
   void mtStage.offsetWidth;

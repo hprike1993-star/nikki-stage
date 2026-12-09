@@ -518,8 +518,10 @@
         <button class="ghost" id="mtScan">重扫文件夹</button>
         <span class="grow"></span>
         <span class="lbl">类型</span>
-        <button class="ghost" id="mtKindPhoto" data-mtk="photo">照片</button>
-        <button class="ghost" id="mtKindVideo" data-mtk="video">视频</button>
+        <div class="seg" id="mtKindSeg" role="group" aria-label="比赛类型">
+          <button class="seg-btn" data-mtk="photo" aria-pressed="false">照片赛</button>
+          <button class="seg-btn" data-mtk="video" aria-pressed="false">视频赛</button>
+        </div>
       </div>
       <div class="hint">media/match 下面每个文件夹就是一项比赛，里面一张图（或一个视频）算一个作品。文件名写成「001-作品名」就按这个编号上场。</div>
 
@@ -554,6 +556,12 @@
       </div>
 
       <div class="row gap">
+        <span class="lbl">重复投</span>
+        <button class="ghost" id="mtRepeat">同一作品可重复投：关</button>
+        <span class="hint" id="mtRepeatMeta">关着时一个人对同一个作品只能算一票</span>
+      </div>
+
+      <div class="row gap">
         <button class="primary" id="mtPrep">参赛整备</button>
         <button class="primary" id="mtStart">开始展示</button>
         <button class="ghost" id="mtPrev">上一件</button>
@@ -565,9 +573,19 @@
         <button class="primary" id="mtVoteOpen">开始投票</button>
         <button class="ghost" id="mtVoteClose">结束并统计</button>
         <button class="primary" id="mtNextRound">落定晋级 · 下一轮</button>
-        <button class="ghost" id="mtReset">整场重置</button>
+        <span class="grow"></span>
+        <button class="ghost" id="mtExportRound">导出本轮投票</button>
+        <button class="ghost" id="mtExportAll">导出整场存档</button>
+      </div>
+      <div class="row gap">
         <span class="grow"></span>
         <button class="ghost" id="mtSort">得分墙：票多在前</button>
+        <button class="danger-ghost" id="mtReset">整场清空</button>
+      </div>
+      <div class="confirm-bar" id="mtResetConfirm">
+        <span class="confirm-txt">整场清空会把这一项的票数、轮次和晋级记录全清掉。作品文件不动，已存到磁盘的投票存档也留着，之后还能导出公示。</span>
+        <button class="danger" id="mtResetYes">确认清空</button>
+        <button class="ghost" id="mtResetNo">取消</button>
       </div>
       <div class="row gap">
         <span class="lbl">投票倒计时</span>
@@ -797,6 +815,14 @@
       <p class="gd">「导入 CSV」能直接粘一行行名单，也能选文件，Excel 和腾讯文档导出来的都认。整份覆盖会先清空，追加合并只往里加。</p>
       <p class="gd">所有名单共用一份表：<code>uid,昵称,座次,白名单</code>，表头别改，一行一个人。程序根目录的 <code>names-sample.csv</code> 就是范例，「导入 CSV」里也能直接下载。导进「名单」页只取昵称和座次两列；导进「谁能上墙」只取 uid、昵称和「白名单」列，那一格填「是」才进名单。同一份表两边各导一次，不用维护两份。</p>
       <p class="gd">每个人的名字和座号点着就能改，改完点别处自己存。右边那个叉是把人移出去，中奖记录不动。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-h">搭配赛 <span class="hint">照片赛 / 视频赛</span></div>
+      <p class="gd">一项比赛一个文件夹（<code>media/match/&lt;比赛名&gt;/</code>），里面一张图或一个视频算一个作品。先点「参赛整备」把文件名理成「001-作品名」，再填赛程（如 <code>50,30,10,3,1</code>）就能开始。</p>
+      <p class="gd">投票时观众在大屏前发作品编号，一条里能写多个。「每人票数」管一个人一轮能投几票；「同一作品可重复投」打开后，手里几票能全堆给同一个作品，关着时同一个人对同一个作品只算一票。</p>
+      <p class="gd">「白名单筛选」打开后只有白名单里的人算票，名单外单独记数不占配额。0 票的作品不晋级，名额空着也不补。</p>
+      <p class="gd">每轮点「结束并统计」都会自动存一份投票存档，赛后点「导出本轮投票」或「导出整场存档」下载 CSV 公示，上半张是名次、下半张是谁投了哪些编号。整场清空要再点一次复核按钮，存档不会被删。</p>
     </div>
 
     <div class="card">

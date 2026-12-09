@@ -345,6 +345,25 @@ async function handle(req, res) {
     return sendJson(res, 200, { ok: true, map: store.emoteMap() });
   }
 
+  // 搭配赛投票存档导出：每轮收票时已经自动存到 data/match-archive，
+  // 这里读出来拼成 CSV 直接下载。带 ?id= 只导那一轮，不带就整份导。
+  if (method === 'GET' && p === '/api/match/archive') {
+    const t = url.searchParams.get('t') || '';
+    if (!isLocal(req) && t !== CONTROL_TOKEN) {
+      return sendJson(res, 403, { ok: false, error: '没有控制权限' });
+    }
+    const folder = url.searchParams.get('folder') || '';
+    const id = url.searchParams.get('id') || '';
+    const r = store.matchArchiveCsv(folder, id ? { id } : {});
+    if (!r.ok) return sendJson(res, 404, r);
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': "attachment; filename=\"match-archive.csv\"; filename*=UTF-8''" + encodeURIComponent(r.name),
+      'Cache-Control': 'no-store',
+    });
+    return res.end(r.csv);
+  }
+
   // 一键备份：直接把 zip 甩给浏览器存盘，不落临时文件
   if (method === 'GET' && p === '/api/backup') {
     const t = url.searchParams.get('t') || '';

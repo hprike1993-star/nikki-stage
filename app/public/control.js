@@ -638,7 +638,9 @@ function renderMatchPage(M) {
   if (sel.value !== (M.folder || '')) sel.value = M.folder || '';
 
   document.querySelectorAll('[data-mtk]').forEach((b) => {
-    b.classList.toggle('primary', b.dataset.mtk === M.kind);
+    const on = b.dataset.mtk === M.kind;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
 
   const phaseText = {
@@ -661,11 +663,13 @@ function renderMatchPage(M) {
   $('mtNote').textContent = M.note || '选文件夹 → 参赛整备 → 开始展示。';
 
   const alive = (M.works || []).filter((w) => w.alive).length;
+  const logs = (M.roundLogs || []).length;
   $('mtStat').textContent = '本轮 ' + alive + ' 个上场 · 已收 ' + (V.total || 0) + ' 票'
     + ' · ' + (V.ballots || 0) + ' 人投了'
     + (V.dm && V.dm.outsider ? ' · 名单外 ' + V.dm.outsider : '')
     + (V.dm && V.dm.over ? ' · 超票 ' + V.dm.over : '')
-    + (V.dm && V.dm.invalid ? ' · 无效 ' + V.dm.invalid : '');
+    + (V.dm && V.dm.invalid ? ' · 无效 ' + V.dm.invalid : '')
+    + (logs ? ' · 存档 ' + logs + ' 轮' : '');
 
   // 投票资格：开了之后只有白名单里的人发编号才算票
   const wlN = (state && state.policy && state.policy.total) || 0;
@@ -674,6 +678,14 @@ function renderMatchPage(M) {
   $('mtWlMeta').textContent = M.onlyWl
     ? (wlN ? '只有白名单里这 ' + wlN + ' 人的编号算票，名单外的记「名单外」' : '名单是空的，这会儿谁投票都会被挡下')
     : '关着的时候谁发编号都算票';
+
+  // 同一个作品能不能重复投：开着时多票能堆给同一个作品
+  const perVote = M.perVote || 1;
+  $('mtRepeat').textContent = M.allowRepeat ? '同一作品可重复投：开' : '同一作品可重复投：关';
+  $('mtRepeat').classList.toggle('active', !!M.allowRepeat);
+  $('mtRepeatMeta').textContent = M.allowRepeat
+    ? (perVote > 1 ? '每人 ' + perVote + ' 票可以都投给同一个作品' : '每人只有 1 票，开了也堆不起来，先调每人票数')
+    : '关着时一个人对同一个作品只能算一票';
 
   // 作品清单：编号、名字、票数、还在不在场上
   const rows = (M.works || []).map((w) => {
@@ -758,7 +770,20 @@ $('mtFolder').addEventListener('change', async () => {
 });
 
 document.querySelectorAll('[data-mtk]').forEach((b) => {
-  b.addEventListener('click', () => send('match', { action: 'config', kind: b.dataset.mtk }));
+  b.addEventListener('click', async () => {
+    const kind = b.dataset.mtk;
+    const now = state && state.match ? state.match.kind : 'photo';
+    if (kind === now) { toast(kind === 'video' ? '现在就是视频赛' : '现在就是照片赛'); return; }
+    // 先给本地反馈：别等服务器回包才亮，现场点下去就得有反应
+    document.querySelectorAll('[data-mtk]').forEach((x) => {
+      const on = x === b;
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const r = await send('match', { action: 'config', kind });
+    if (r && r.ok) toast('切到' + (kind === 'video' ? '视频赛' : '照片赛') + '，这一项的比赛进度已重置');
+    else toast((r && r.error) || '切不过去', true);
+  });
 });
 
 $('mtRoundsSave').addEventListener('click', async () => {
@@ -784,6 +809,16 @@ $('mtVoteWl').addEventListener('click', async () => {
   if (on && !wlN && !confirm('白名单现在是空的，开了以后谁都投不了票。还是要开？')) return;
   const r = await send('match', { action: 'config', onlyWl: on });
   if (r && r.ok) toast(on ? ('只认白名单，' + wlN + ' 人可以投票') : '谁都能投了');
+});
+
+/* 同一作品能不能重复投：一个人几票全堆给同一个作品 */
+$('mtRepeat').addEventListener('click', async () => {
+  const on = !(state && state.match && state.match.allowRepeat);
+  const perVote = (state && state.match && state.match.perVote) || 1;
+  const r = await send('match', { action: 'config', allowRepeat: on });
+  if (!r || !r.ok) { toast((r && r.error) || '改不动', true); return; }
+  if (on && perVote <= 1) toast('开了，但每人只有 1 票，先把「每人票数」调大才堆得起来');
+  else toast(on ? '同一个作品可以重复投了' : '同一个作品只算一票了');
 });
 
 $('mtPrep').addEventListener('click', async () => {
@@ -829,10 +864,56 @@ $('mtNextRound').addEventListener('click', async () => {
   if (r && r.ok) toast(r.finished ? (r.match.note || '赛程走完') : ('第 ' + (r.match.round + 1) + ' 轮开始'));
 });
 
-$('mtReset').addEventListener('click', async () => {
-  if (!confirm('整场重置？票和轮次都清空，作品编号和文件不动。')) return;
-  await send('match', { action: 'reset' });
-  toast('已重置');
+/* 整场清空：不弹系统框，出一排复核按钮，3 秒内点「确认清空」才真清。
+   现场手快是常事，这一步是防误触的，不是走流程 */
+let mtResetTimer = null;
+function mtResetAsk(on) {
+  const bar = $('mtResetConfirm');
+  if (!bar) return;
+  bar.classList.toggle('on', on);
+  clearTimeout(mtResetTimer);
+  if (on) mtResetTimer = setTimeout(() => bar.classList.remove('on'), 8000);
+}
+
+$('mtReset').addEventListener('click', () => {
+  if ($('mtResetConfirm').classList.contains('on')) { mtResetAsk(false); return; }
+  mtResetAsk(true);
+});
+$('mtResetNo').addEventListener('click', () => mtResetAsk(false));
+$('mtResetYes').addEventListener('click', async () => {
+  mtResetAsk(false);
+  const r = await send('match', { action: 'reset' });
+  toast(r && r.ok ? '整场清空了' : ((r && r.error) || '清空失败'), !(r && r.ok));
+});
+
+/* 投票存档导出：服务端把 data/match-archive 里的记录拼成 CSV 甩下来，Excel 打开不乱码 */
+function mtDownload(url, name) {
+  const a = document.createElement('a');
+  a.href = url;
+  if (name) a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+$('mtExportRound').addEventListener('click', () => {
+  const M = state && state.match;
+  if (!M || !M.folder) { toast('先选一项比赛', true); return; }
+  const logs = (M.roundLogs || []);
+  // 优先导当前这一轮；还没收票过就退回最近的那条
+  const log = logs.filter((x) => x.round === M.round).pop() || logs[logs.length - 1];
+  if (!log) { toast('这一项还没收过票，先点「结束并统计」', true); return; }
+  mtDownload('/api/match/archive?folder=' + encodeURIComponent(M.folder)
+    + '&id=' + encodeURIComponent(log.id) + '&t=' + encodeURIComponent(TOKEN));
+  toast('正在导出第 ' + (log.round + 1) + ' 轮投票');
+});
+
+$('mtExportAll').addEventListener('click', () => {
+  const M = state && state.match;
+  if (!M || !M.folder) { toast('先选一项比赛', true); return; }
+  mtDownload('/api/match/archive?folder=' + encodeURIComponent(M.folder)
+    + '&t=' + encodeURIComponent(TOKEN));
+  toast('正在导出「' + M.folder + '」的整场投票存档');
 });
 
 $('mtSort').addEventListener('click', () => {

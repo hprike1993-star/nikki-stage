@@ -144,7 +144,11 @@ class Store {
     this._load();
     this.refreshMedia();
     // 上次选的比赛文件夹还在，就把里面的作品重新点一遍（文件名可能被整备改过）
-    if (this.state.match.folder) this._matchSync(true);
+    if (this.state.match.folder) {
+      this._matchSync(true);
+      // 存档索引也从磁盘捡回来，重启后「导出本轮」还指得到最近那一轮
+      this.state.match.roundLogs = this._matchLogIndex(this.state.match.folder);
+    }
     // 上次开着 PPT，重启就接着开着；图还在缓存里，不用再等转图
     if (this._restorePpt && this.state.media.ppt.includes(this._restorePpt.deck)) {
       this._openDeck(this._restorePpt.deck, this._restorePpt.index);
@@ -239,8 +243,9 @@ class Store {
         folders: [],          // 扫出来的文件夹 [{name, photo, video}]
         rounds: [],           // 每轮晋级名额，如 [50, 30, 10, 3, 1]
         round: -1,            // 现在第几轮（0 基），-1 = 还没开始
-        perVote: 1,           // 每人每轮能投几个作品
+        perVote: 1,           // 每人每轮能投几票
         onlyWl: false,        // 只让白名单里的人投票（默认关，现场临时开）
+        allowRepeat: false,   // 同一个人能不能把几票都投给同一个作品（默认不能）
         hold: 8,              // 每张图展示几秒
         anim: 'lr',           // 切换方向：lr 左进 / rl 右进 / tb 上进 / bt 下进 / fade / zoom
         works: [],            // [{no, name, file, cover, alive, votes}]，file 是文件夹内的相对路径
@@ -256,6 +261,8 @@ class Store {
         result: [],           // 本轮得分 [{no, name, votes, alive}]，已经按票数排好
         sortDesc: true,       // 得分墙降序 / 升序
         history: [],          // 每轮晋级记录 [{round, in, out, winners, at}]
+        roundLogs: [],        // 每轮投票存档的索引 [{id, round, at, total, ballots, inCount, outCount}]，明细在 data/match-archive
+        runId: '',            // 这一场的编号。重开一场换一个，存档才分得清同文件夹的两次比赛
         note: '',             // 上一步干了什么，回给控制台一句话
       },
       // 竞猜：主持人预设题目和答案，点开始就在大屏上亮题，同时盯弹幕。
@@ -535,6 +542,148 @@ class Store {
     M.result = [];
   }
 
+  // ---------- 搭配赛投票存档 ----------
+  /** 存档目录：data/match-archive/<文件夹名>.json。一份比赛一个文件，按场次和轮次排好 */
+  _matchArchiveDir() { return path.join(this.root, 'data', 'match-archive'); }
+
+  _matchArchiveName(folder) {
+    // 文件夹名来自 media/match 下真实目录，这里只防一手路径符号，别把文件写到外面去
+    const safe = String(folder || 'match').replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^\.+/, '').slice(0, 60) || 'match';
+    return path.join(this._matchArchiveDir(), safe + '.json');
+  }
+
+  _matchNewRunId() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  _matchArchiveRead(folder) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this._matchArchiveName(folder), 'utf8'));
+      const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.rounds) ? raw.rounds : []);
+      return list.filter((x) => x && typeof x === 'object');
+    } catch (e) { return []; }
+  }
+
+  /**
+   * 把这一轮投票落盘。收票后自动调一次，不用主持人操心。
+   * 同一场同一轮重复收票（点了两次「结束并统计」）就替换上一条，别存两份打架的数据。
+   */
+  _matchArchiveRound() {
+    const M = this.state.match;
+    if (!M.folder || M.round < 0) return null;
+    const at = Date.now();
+    if (!M.runId) M.runId = this._matchNewRunId();
+    const ballots = this.matchBallots || Object.create(null);
+    const entry = {
+      id: at.toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+      runId: M.runId,
+      folder: M.folder,
+      kind: M.kind,
+      round: M.round,
+      at,
+      quota: M.rounds[M.round] || 1,
+      perVote: M.perVote,
+      onlyWl: !!M.onlyWl,
+      allowRepeat: !!M.allowRepeat,
+      total: M.vote.total,
+      ballots: M.vote.ballots,
+      dm: Object.assign({}, M.vote.dm),
+      items: (M.result || []).map((r, i) => ({ no: r.no, name: r.name, votes: r.votes, rank: i + 1, next: !!r.next })),
+      // 明细：谁投了哪几个编号。弹幕里只有昵称，作弊票单独标出来，公示时一眼能认
+      detail: Object.keys(ballots).slice(0, 2000).map((k) => {
+        const b = ballots[k] || {};
+        return { name: String(b.name || '').slice(0, 16), cheat: !!b.cheat, picks: (b.picks || []).slice(0, 40), at: b.at || 0 };
+      }),
+    };
+    const list = this._matchArchiveRead(M.folder);
+    const same = list.findIndex((x) => x.runId === entry.runId && x.round === entry.round);
+    if (same >= 0) list[same] = entry; else list.push(entry);
+    try {
+      fs.mkdirSync(this._matchArchiveDir(), { recursive: true });
+      fs.writeFileSync(this._matchArchiveName(M.folder), JSON.stringify({ folder: M.folder, updatedAt: at, rounds: list }, null, 2), 'utf8');
+    } catch (e) {
+      console.log('[match] 投票存档写不进去：' + e.message);
+    }
+    // 控制台那一栏只需要索引，明细留在磁盘上。索引从磁盘整份重算，
+    // 重启过之后「导出本轮」也还指得到最近那一轮
+    M.roundLogs = this._matchLogIndex(M.folder);
+    return entry;
+  }
+
+  /** 存档索引：控制台只显示轮次和票数，明细不往快照里塞 */
+  _matchLogIndex(folder) {
+    return this._matchArchiveRead(folder).slice(-20).map((x) => ({
+      id: x.id, runId: x.runId, round: x.round, at: x.at,
+      total: Number(x.total) || 0, ballots: Number(x.ballots) || 0,
+      inCount: (x.items || []).length,
+      outCount: (x.items || []).filter((y) => y && y.next).length,
+    }));
+  }
+
+  /** 本地时间，CSV 里看着顺眼（不用 ISO 那个 T/Z） */
+  _fmtTime(ms) {
+    const d = new Date(Number(ms) || Date.now());
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+      + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+
+  /**
+   * 导出投票存档成 CSV（带 BOM，Excel 双击不乱码）。
+   * opt.id 给某一条就只导这一轮，不给就整份导。
+   * 上半张是各轮名次，下半张是投票明细，两段中间空一行。
+   */
+  matchArchiveCsv(folder, opt) {
+    opt = opt || {};
+    const f = String(folder || '').trim();
+    if (!f) return { ok: false, error: '没说是哪一项比赛' };
+    let list = this._matchArchiveRead(f);
+    if (opt.id) list = list.filter((x) => x.id === opt.id);
+    if (!list.length) return { ok: false, error: '这一项比赛还没有投票存档，先收一次票' };
+    list = list.slice().sort((a, b) => (a.at - b.at) || (a.round - b.round));
+
+    const q = (v) => {
+      const s = String(v == null ? '' : v);
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const line = (arr) => arr.map(q).join(',') + '\r\n';
+    const kindText = (k) => (k === 'video' ? '视频赛' : '照片赛');
+    let csvText = '';
+    csvText += line(['搭配赛投票存档']);
+    csvText += line(['比赛文件夹', f]);
+    csvText += line(['类型', kindText(list[0].kind)]);
+    csvText += line(['导出时间', this._fmtTime(Date.now())]);
+    csvText += '\r\n';
+    csvText += line(['轮次', '收票时间', '晋级名额', '每人票数', '白名单筛选', '可重复投', '编号', '作品', '票数', '名次', '结果']);
+    for (const r of list) {
+      const items = Array.isArray(r.items) ? r.items : [];
+      for (const it of items) {
+        csvText += line([
+          '第 ' + (r.round + 1) + ' 轮', this._fmtTime(r.at), r.quota, r.perVote,
+          r.onlyWl ? '开' : '关', r.allowRepeat ? '开' : '关',
+          this._matchPad(it.no), it.name, it.votes || 0, it.rank || '',
+          it.next ? '晋级' : (it.votes > 0 ? '淘汰' : '0 票淘汰'),
+        ]);
+      }
+      if (!items.length) csvText += line(['第 ' + (r.round + 1) + ' 轮', this._fmtTime(r.at), r.quota, r.perVote, '', '', '', '（这轮没有作品）', 0, '', '']);
+    }
+    csvText += '\r\n';
+    csvText += line(['投票明细']);
+    csvText += line(['轮次', '投票人', '彩排票', '投的编号', '投票时间']);
+    for (const r of list) {
+      const ds = Array.isArray(r.detail) ? r.detail : [];
+      for (const d of ds) {
+        csvText += line([
+          '第 ' + (r.round + 1) + ' 轮', d.name || '（没留昵称）', d.cheat ? '是' : '',
+          (d.picks || []).map((n) => this._matchPad(n)).join(' '), this._fmtTime(d.at),
+        ]);
+      }
+      if (!ds.length) csvText += line(['第 ' + (r.round + 1) + ' 轮', '（这轮没人投）', '', '', '']);
+    }
+    const stamp = this._fmtTime(Date.now()).replace(/[-: ]/g, '').slice(0, 12);
+    return { ok: true, csv: '\uFEFF' + csvText, name: '搭配赛-' + f + '-' + stamp + '.csv' };
+  }
+
   /** 开始（或重开）第一轮展示 */
   _matchStart() {
     const M = this.state.match;
@@ -548,6 +697,8 @@ class Store {
       for (const w of M.works) w.alive = true;
     }
     if (M.round < 0) M.round = 0;
+    // 从第一轮起就是新的一场：换一个场次号，存档里跟上一场分得开
+    if (!M.runId || M.round === 0) M.runId = this._matchNewRunId();
     this._matchResetVotes();
     M.finished = false;
     M.phase = 'showing';
@@ -620,10 +771,17 @@ class Store {
     const alive = this._matchAlive();
     const sorted = this._matchSorted(alive);
     const quota = M.rounds[M.round] || 1;
-    M.result = sorted.map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: i < quota }));
+    // 0 票的一律不晋级：名额空着就空着，不拿 0 票的往上顶
+    M.result = sorted.map((w, i) => ({
+      no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: w.votes > 0 && i < quota,
+    }));
     M.sortDesc = true;
     M.phase = 'result';
-    M.note = '投票结束，' + M.vote.total + ' 票，' + M.vote.ballots + ' 人投了';
+    const nNext = M.result.filter((r) => r.next).length;
+    M.note = '投票结束，' + M.vote.total + ' 票，' + M.vote.ballots + ' 人投了；'
+      + nNext + ' 个作品晋级' + (nNext < quota ? '（0 票不补位，名额空 ' + (quota - nNext) + ' 个）' : '');
+    // 每轮投票都存一份，赛后要公示、要复盘都从这里导
+    this._matchArchiveRound();
     this.touch();
     return { ok: true, match: this.matchView() };
   }
@@ -635,7 +793,14 @@ class Store {
     if (M.finished) return { ok: false, error: '赛程已经走完了' };
     const alive = this._matchSorted(this._matchAlive());
     const quota = M.rounds[M.round] || 1;
-    const winners = alive.slice(0, quota);
+    // 0 票的淘汰，晋级只从有票的里面按名次取，不够就少晋几个
+    const winners = alive.filter((w) => w.votes > 0).slice(0, quota);
+    if (!winners.length) {
+      return {
+        ok: false,
+        error: '本轮一个作品都没得票，按规则 0 票不晋级。先看看投票开没开、有没有人发编号；实在没人投就重开这一轮',
+      };
+    }
     const keep = new Set(winners.map((w) => w.no));
     for (const w of M.works) w.alive = keep.has(w.no);
     M.history.push({
@@ -663,7 +828,8 @@ class Store {
     M.showAt = 0;
     M.showNo = this._matchAlive()[0].no;
     this._matchTickAt = Date.now();
-    M.note = '第 ' + (M.round + 1) + ' 轮开始，' + winners.length + ' 个作品晋级';
+    M.note = '第 ' + (M.round + 1) + ' 轮开始，' + winners.length + ' 个作品晋级'
+      + (winners.length < quota ? '（0 票不补位，名额空 ' + (quota - winners.length) + ' 个）' : '');
     this._save();
     this.touch();
     return { ok: true, match: this.matchView() };
@@ -684,19 +850,23 @@ class Store {
    * 一条弹幕里可以写好几个编号：「001」「001 005」「1、3」都认。
    * 每人每轮有配额，超了就丢掉后面的——但控制台发的那条（作弊）不设上限，
    * 彩排时一个人也能把整轮流程跑通。
+   * allowRepeat 开着时，同一个作品能收同一个人的多票（想堆票、投票不限制作品时用）。
    */
   castMatchBallot(text, name, uid, meta) {
     meta = meta || {};
     const M = this.state.match;
     if (!M.vote.open || M.phase !== 'voting') return { took: false, why: 'closed' };
     const aliveNos = new Set(this._matchAlive().map((w) => w.no));
+    const repeat = !!M.allowRepeat;
     const picks = [];
     const re = /\d{1,3}/g;
     let m;
     const s = String(text || '');
     while ((m = re.exec(s))) {
       const n = parseInt(m[0], 10);
-      if (!aliveNos.has(n) || picks.includes(n)) continue;
+      if (!aliveNos.has(n)) continue;
+      // 不允许重复投时，一条里写两遍也只算一次；允许时两遍就是两票
+      if (!repeat && picks.includes(n)) continue;
       picks.push(n);
     }
     if (!picks.length) {
@@ -720,7 +890,9 @@ class Store {
       slot = this.matchBallots[key] = { picks: [], at: Date.now(), name: String(name || '').slice(0, 12), cheat };
     }
     const room = cheat ? Infinity : quota - slot.picks.length;
-    const take = picks.filter((n) => !slot.picks.includes(n)).slice(0, room === Infinity ? picks.length : Math.max(0, room));
+    // 不允许重复投时，已经投过的作品不再收；允许时只卡剩余票数
+    const take = (repeat ? picks : picks.filter((n) => !slot.picks.includes(n)))
+      .slice(0, room === Infinity ? picks.length : Math.max(0, room));
     if (!take.length) {
       M.vote.dm.over += 1;
       return { took: false, why: 'over' };
@@ -747,9 +919,9 @@ class Store {
     return {
       kind: M.kind, folder: M.folder, folders: M.folders, rounds: M.rounds, round: M.round,
       perVote: M.perVote, hold: M.hold, anim: M.anim, phase: M.phase, total: M.total,
-      onlyWl: !!M.onlyWl,
+      onlyWl: !!M.onlyWl, allowRepeat: !!M.allowRepeat,
       showAt: M.showAt, showNo: M.showNo, finished: !!M.finished, note: M.note,
-      sortDesc: M.sortDesc, result: M.result, history: M.history,
+      sortDesc: M.sortDesc, result: M.result, history: M.history, roundLogs: M.roundLogs,
       aliveCount: alive.length,
       vote: Object.assign({}, M.vote, { remain: M.vote.closesAt ? Math.max(0, M.vote.closesAt - Date.now()) : 0 }),
       works: M.works.map((w) => ({ no: w.no, name: w.name, file: w.file, cover: w.cover, alive: w.alive, votes: w.votes })),
@@ -1473,6 +1645,7 @@ class Store {
           }
           if (raw.match.perVote) M.perVote = Math.max(1, Math.min(20, Math.round(Number(raw.match.perVote)) || 1));
           if (typeof raw.match.onlyWl === 'boolean') M.onlyWl = raw.match.onlyWl;
+          if (typeof raw.match.allowRepeat === 'boolean') M.allowRepeat = raw.match.allowRepeat;
           if (raw.match.hold) M.hold = Math.max(2, Math.min(120, Math.round(Number(raw.match.hold)) || 8));
           if (MATCH_ANIMS.includes(raw.match.anim)) M.anim = raw.match.anim;
         }
@@ -2009,6 +2182,9 @@ class Store {
           perVote: this.state.match.perVote,
           hold: this.state.match.hold,
           anim: this.state.match.anim,
+          // 两个投票开关是主持人开场前设好的，重启得接着用，别让人重新点一遍
+          onlyWl: this.state.match.onlyWl,
+          allowRepeat: this.state.match.allowRepeat,
         },
         layers: this.state.layers,
         savedAt: nowIso(),
@@ -2568,6 +2744,8 @@ class Store {
           M.finished = false;
           M.showAt = -1;
           M.history = [];
+          M.roundLogs = this._matchLogIndex(folder);
+          M.runId = '';
           this._matchResetVotes();
           this._matchSync(true, true);
           M.note = '选了「' + folder + '」，' + M.total + ' 个' + (M.kind === 'video' ? '视频' : '照片') + '，还没整备';
@@ -2583,6 +2761,8 @@ class Store {
             M.phase = 'idle';
             M.finished = false;
             M.showAt = -1;
+            M.roundLogs = this._matchLogIndex(M.folder);
+            M.runId = '';
           }
           if (args.rounds !== undefined) {
             const raw = Array.isArray(args.rounds) ? args.rounds : String(args.rounds || '').split(/[,，\s]+/);
@@ -2591,6 +2771,7 @@ class Store {
           }
           if (args.perVote !== undefined) M.perVote = Math.max(1, Math.min(20, Math.round(Number(args.perVote)) || 1));
           if (args.onlyWl !== undefined) M.onlyWl = !!args.onlyWl;
+          if (args.allowRepeat !== undefined) M.allowRepeat = !!args.allowRepeat;
           if (args.hold !== undefined) M.hold = Math.max(2, Math.min(120, Math.round(Number(args.hold)) || 8));
           if (args.anim !== undefined && MATCH_ANIMS.includes(args.anim)) M.anim = args.anim;
           // 只点「白名单筛选」这类单个开关时别把赛况提示盖掉，那是主持人正看着的
@@ -2615,7 +2796,7 @@ class Store {
           const desc = args.desc !== false;
           M.sortDesc = desc;
           const list = (M.result && M.result.length ? M.result : this._matchSorted(this._matchAlive())
-            .map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: i < (M.rounds[M.round] || 1) })));
+            .map((w, i) => ({ no: w.no, name: w.name, votes: w.votes, cover: w.cover, next: w.votes > 0 && i < (M.rounds[M.round] || 1) })));
           M.result = list.sort((x, y) => (desc ? (y.votes - x.votes) : (x.votes - y.votes)) || (x.no - y.no));
           this.touch();
           return { ok: true, match: this.matchView() };
@@ -2626,11 +2807,22 @@ class Store {
           M.phase = 'idle';
           M.finished = false;
           M.showAt = -1;
+          M.showNo = 0;
           M.history = [];
-          M.note = '已重置，票和轮次都清空了';
+          M.roundLogs = [];
+          M.runId = '';
+          M.note = '整场清空了：票和轮次清零，作品文件不动，磁盘上的投票存档还留着（还能导出公示）';
           this._save();
           this.touch();
           return { ok: true, match: this.matchView() };
+        }
+        // 存了哪些轮：控制台「导出」旁边显示存档条数，也能点开看
+        if (a === 'archive') {
+          const list = this._matchArchiveRead(M.folder).map((x) => ({
+            id: x.id, runId: x.runId, round: x.round, at: x.at, total: x.total,
+            ballots: x.ballots, quota: x.quota, items: (x.items || []).length,
+          }));
+          return { ok: true, archive: list };
         }
         // 大屏报「这个视频播完了」：按播完算，比等固定时长准
         if (a === 'ended') {

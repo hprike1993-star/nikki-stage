@@ -635,8 +635,8 @@ body.blackout .dm-layer { visibility: hidden !important; }
 }
 .mt-nocard.on {
   opacity: 1; visibility: visible; transition: opacity 160ms ease, visibility 0s;
-  /* 这一秒里画面还是上一件作品的（换图排在编号卡之后），
-     不给底色就变成「大字压在旧图上」，台下看着脏。压深一点、糊一点，编号更清楚 */
+  /* 编号卡亮起时舞台已经收掉了（旧图不在底下露着），
+     这一层底色只是把背景压深，让大号编号更清楚，不跟上一张图混在一起 */
   background: rgba(12, 4, 16, 0.66);
   -webkit-backdrop-filter: blur(7px);
   backdrop-filter: blur(7px);

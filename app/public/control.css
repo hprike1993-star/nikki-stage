@@ -181,6 +181,51 @@ button.active {
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 button:disabled:hover { border-color: var(--line); background: var(--panel-3); color: var(--ink); }
 
+/* 两段式切换：照片赛 / 视频赛。点了立刻变，不等服务器回包 */
+.seg {
+  display: inline-flex; padding: 3px;
+  background: var(--sunken);
+  border: 1px solid var(--line); border-radius: 11px;
+}
+.seg > .seg-btn {
+  border: 0; background: transparent; color: var(--dim);
+  padding: 7px 16px; font-size: 12.5px; letter-spacing: 1px;
+  border-radius: 8px; transition: background 140ms, color 140ms;
+}
+.seg > .seg-btn:hover { background: rgba(245, 169, 196, 0.08); color: var(--ink); }
+.seg > .seg-btn.on {
+  background: linear-gradient(135deg, var(--pink-2), #b5649a);
+  color: #fff; font-weight: 600;
+  box-shadow: 0 4px 14px rgba(224, 116, 155, 0.28);
+}
+
+/* 清空这种不可逆的操作单独一套颜色，别跟普通按钮混在一起 */
+button.danger-ghost {
+  background: transparent; color: rgba(239, 107, 107, 0.82);
+  border-color: rgba(239, 107, 107, 0.3);
+}
+button.danger-ghost:hover { background: rgba(239, 107, 107, 0.12); color: #ff9a9a; border-color: rgba(239, 107, 107, 0.6); }
+button.danger {
+  background: linear-gradient(135deg, #c94747, #a03030);
+  border-color: transparent; color: #fff; font-weight: 600;
+}
+button.danger:hover { filter: brightness(1.1); }
+
+/* 复核条：点「整场清空」后原地展开，确认才真清 */
+.confirm-bar {
+  display: none;
+  align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 11px 13px;
+  border: 1px solid rgba(239, 107, 107, 0.42);
+  background: linear-gradient(180deg, rgba(120, 34, 34, 0.28), rgba(60, 18, 18, 0.22));
+  border-radius: 12px;
+}
+.confirm-bar.on { display: flex; }
+.confirm-bar .confirm-txt {
+  flex: 1; min-width: 220px;
+  font-size: 12.5px; line-height: 1.65; color: #f0c9c9;
+}
+
 /* ---------- 表单 ---------- */
 .row { display: flex; align-items: center; gap: 10px; }
 .row.gap { flex-wrap: wrap; }
