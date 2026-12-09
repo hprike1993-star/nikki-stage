@@ -504,11 +504,16 @@ async function handle(req, res) {
     if (!body) return sendJson(res, 400, { ok: false, error: '请求格式不对' });
     return sendJson(res, 200, store.wallJoin(body.name));
   }
-  // 手机端发弹幕：同一个地址一分钟最多 30 条（名单里另有按人限速，这是门口那一道）
+  // 手机端发弹幕：同一个地址一分钟最多 120 条（名单里另有按人限速，这是门口那一道）。
+  // 原来写 30 条，一百来号人一起投票、又都走同一条隧道时，全被这一个数堵在门口；
+  // 每人每轮的票数配额另有把关，门口的额度放宽到够一场投票用就行
   if (method === 'POST' && p === '/api/wall/send') {
-    if (tooBusy('send', req, 30, 60000)) return sendJson(res, 429, { ok: false, error: '发得太快了，歇会儿再说' });
     const body = await readBody(req);
     if (!body) return sendJson(res, 400, { ok: false, error: '请求格式不对' });
+    // 主持人本机、或带着控制令牌来发的（远程控制台彩排）不吃门口这道限速，
+    // 不然用作弊刷一百个编号，第三十一条就卡住了
+    const trusted = isLocal(req) || body.token === CONTROL_TOKEN;
+    if (!trusted && tooBusy('send', req, 120, 60000)) return sendJson(res, 429, { ok: false, error: '发得太快了，歇会儿再说' });
     const text = String(body.text || '');
     if (!text.trim()) return sendJson(res, 400, { ok: false, error: '说点什么吧' });
     if (text.length > 40) return sendJson(res, 400, { ok: false, error: '最多四十个字' });
@@ -519,9 +524,20 @@ async function handle(req, res) {
     const msg = store.pushDanmaku(text, body.name, 'wall', {
       ballot: body.ballot === true,
       admin: isLocal(req),
-      cheat: body.cheat === true && isLocal(req),
+      // 作弊票：本机直接认，在外面用控制台打开时凭控制令牌也认（令牌等于全场控制权，
+      // 给不给无限票没有新的风险；不给的话主持人拿手机彩排就投不动）
+      cheat: body.cheat === true && (isLocal(req) || body.token === CONTROL_TOKEN),
     });
-    if (!msg) return sendJson(res, 400, { ok: false, error: '内容为空' });
+    if (!msg) {
+      const why = ({
+        empty: '说点什么吧',
+        whitelist: '不在名单里，弹幕上不了墙',
+        banned: '这句里有被屏蔽的词',
+        rate: '发得太快了，等一秒再来',
+        dup: '刚发过一句一样的，隔几秒',
+      })[store.dropReason] || '这条没发出去';
+      return sendJson(res, 400, { ok: false, error: why, reason: store.dropReason || '' });
+    }
     return sendJson(res, 200, { ok: true, msg });
   }
   if (method === 'POST' && p === '/api/wall/vote') {

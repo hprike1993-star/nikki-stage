@@ -1156,9 +1156,10 @@ async function sendDanmaku() {
   if (!text) return;
   // 控制台发的这条一律署名「作弊」并带上 cheat：
   // 搭配赛彩排时一个人就能把一整轮票投完，上台前大屏上也一眼认得出是测试数据
+  // 令牌一起带上：在手机或另一台电脑上打开控制台时，服务端认令牌才肯给无限票
   const r = await fetch('/api/wall/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, name: '作弊', cheat: true }),
+    body: JSON.stringify({ text, name: '作弊', cheat: true, token: TOKEN }),
   });
   const j = await r.json().catch(() => ({ ok: false }));
   if (j.ok) { $('dmInput').value = ''; }

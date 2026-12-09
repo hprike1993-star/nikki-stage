@@ -1919,6 +1919,8 @@ class Store {
   }
 
   _block(reason, name, text) {
+    // 顺手记下这次为什么被拦，服务端拿它回一句能看懂的话
+    this.dropReason = reason;
     this.blocked.count += 1;
     this.blocked.reasons[reason] = (this.blocked.reasons[reason] || 0) + 1;
     this.blocked.recent.push({
@@ -2187,7 +2189,9 @@ class Store {
     const who = String(name || '匿名').replace(/[\r\n\t]/g, ' ').trim().slice(0, 12) || '匿名';
     const uid = String(meta.uid || '').trim().slice(0, 20);
     let clean = String(text || '').replace(/[\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!clean) return null;
+    // 被拦下的原因记在这里，服务端好照实回一句人话，别再一律说「内容为空」
+    this.dropReason = '';
+    if (!clean) { this.dropReason = 'empty'; return null; }
     this._tickMetrics(1, 0);
 
     // 投票要在准入之前判：解除名单限制以后，名单外的人弹幕上不了墙，
@@ -2216,11 +2220,15 @@ class Store {
     }
 
     const key = uid || ('n:' + who);
-    if (!this._rateOk(key)) { this._block('rate', who, clean); return null; }
+    // 作弊弹幕（彩排）和主持人本机发的那条不受「一人一秒两条」的速度限制：
+    // 一个人拿作弊把一百个作品投一遍，按限速得等五十秒，彩排根本没法走。
+    // 这两个标记只有本机控制台能设，外面的人关不掉
+    const speedy = !!meta.cheat || !!meta.admin;
+    if (!speedy && !this._rateOk(key)) { this._block('rate', who, clean); return null; }
 
     const last = this._lastText.get(key);
     const now = Date.now();
-    if (last && last.text === clean && now - last.at < 3000) {
+    if (!speedy && last && last.text === clean && now - last.at < 3000) {
       this._block('dup', who, clean);
       return null;
     }
@@ -2544,6 +2552,7 @@ class Store {
       case 'match': {
         const M = this.state.match;
         const a = args.action || 'view';
+        if (a === 'view') return { ok: true, match: this.matchView() };
         if (a === 'scan') {
           const folders = this._scanMatchFolders();
           this.touch();
