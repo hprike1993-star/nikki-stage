@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <title>暖暖生贺 · 大屏</title>
 <link rel="stylesheet" href="/assets/screen.css" />
+<link rel="stylesheet" href="/assets/fair.css" />
 </head>
 <body>
 <div id="viewport">
@@ -81,6 +82,15 @@
         <div class="dw-cards" id="dwCards"></div>
         <div class="dw-sub" id="dwSub">等待主持人开始抽奖</div>
       </div>
+      <!-- 公证模式：规则 / 名单 / 取数 三屏盖在主画面上，一屏只讲一件事 -->
+      <div class="dwf dwf-off" id="dwFair">
+        <div class="dwf-kicker" id="dwfKicker">NOTARIZED DRAW · 公证抽奖</div>
+        <div class="dwf-title" id="dwfTitle"></div>
+        <div class="dwf-body" id="dwfBody"></div>
+        <div class="dwf-foot" id="dwfFoot"></div>
+      </div>
+      <!-- 开奖后常驻在右侧的参数卡片：这一轮的随机数是从哪来的，摊开给全场看 -->
+      <div class="dwp dwf-off" id="dwParam"></div>
     </section>
 
     <!-- 场景：投票 -->
@@ -194,6 +204,7 @@
 </div>
 <audio id="bgm" preload="auto"></audio>
 <script src="/assets/vendor/hls.min.js"></script>
+<script src="/assets/fair.js"></script>
 <script src="/assets/screen.js"></script>
 </body>
 </html>

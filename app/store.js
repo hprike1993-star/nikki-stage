@@ -9,6 +9,8 @@ const crypto = require('crypto');
 const csv = require('../tools/csv');
 const pptconv = require('./pptconv');
 const biliIdentity = require('../tools/bili_identity');
+// 公证抽奖：取 drand 公共随机信标当随机源、名单指纹、确定性洗牌（见 fair.js 的注释）
+const fair = require('./fair');
 
 const IMG_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'];
 const AUD_EXT = ['.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg'];
@@ -220,6 +222,18 @@ class Store {
       draw: {
         candidates: [], excludeWinners: true, rolling: false, last: null, lastResults: [],
         count: 1, round: 0, rounds: [], prize: '',
+        // 公证抽奖（2026-12-10 加）。关着就是老路子：系统随机数、大屏只演动画。
+        // 开着走四步：公示规则 → 公示名单（算指纹锁定）→ 取随机信标 → 开奖。
+        // 名单只放前 120 个预览，完整名单在 data/draw-archive 的存档里，
+        // 不然每 800ms 一次的 SSE 快照会背着几百个名字跑
+        fair: {
+          on: false, phase: 'idle', ruleVersion: fair.RULE_VERSION,
+          runId: '', rosterHash: '', rosterTotal: 0, rosterPreview: [],
+          param: null, seed: '', seedText: '', resultHash: '', picked: [],
+          // beaconRound：上一轮用掉的信标轮次号。下一轮必须比它大，
+          // 不然同一轮里连抽两次会共用同一个随机值
+          round: 0, beaconRound: 0, busy: false, lastError: '', hint: fair.marketHint(),
+        },
       },
       // 投票：endsAt 是服务器的绝对时间，大屏只拿它算剩余秒数。
       // 用绝对时间而不是倒计时，断线重连以后表还是准的。
@@ -1744,6 +1758,27 @@ class Store {
             dedupe: !(r && r.dedupe === false),
           }));
         }
+        // 公证抽奖：重启后接着显示上一轮，别让大屏回到空白
+        if (raw.draw && raw.draw.fair && typeof raw.draw.fair === 'object') {
+          const F = this.state.draw.fair;
+          const R = raw.draw.fair;
+          if (typeof R.on === 'boolean') F.on = R.on;
+          if (typeof R.phase === 'string') F.phase = R.phase;
+          if (typeof R.runId === 'string') F.runId = R.runId;
+          if (typeof R.round === 'number') F.round = R.round | 0;
+          if (typeof R.rosterHash === 'string') F.rosterHash = R.rosterHash;
+          if (typeof R.rosterTotal === 'number') F.rosterTotal = R.rosterTotal | 0;
+          if (R.param && typeof R.param === 'object') F.param = R.param;
+          if (typeof R.seed === 'string') F.seed = R.seed;
+          if (typeof R.seedText === 'string') F.seedText = R.seedText;
+          if (typeof R.resultHash === 'string') F.resultHash = R.resultHash;
+          if (Array.isArray(R.picked)) F.picked = R.picked.slice(0, 20);
+          // 上一轮用掉的信标轮次也得恢复，不然重启后会拿同一轮再抽一次
+          if (typeof R.beaconRound === 'number') F.beaconRound = R.beaconRound | 0;
+          else if (R.param && R.param.beacon && typeof R.param.beacon.round === 'number') {
+            F.beaconRound = R.param.beacon.round | 0;
+          }
+        }
         if (raw.program && typeof raw.program.index === 'number') {
           this.state.program.index = raw.program.index | 0;
         }
@@ -2186,6 +2221,22 @@ class Store {
           count: this.state.draw.count,
           round: this.state.draw.round,
           rounds: this.state.draw.rounds,
+          // 公证模式存下来：重启后大屏还得接着显示上一轮的结果和参数，
+          // 名单指纹和种子也不能丢，那是事后核对的凭据
+          fair: {
+            on: this.state.draw.fair.on,
+            phase: this.state.draw.fair.phase,
+            runId: this.state.draw.fair.runId,
+            round: this.state.draw.fair.round,
+            beaconRound: this.state.draw.fair.beaconRound,
+            rosterHash: this.state.draw.fair.rosterHash,
+            rosterTotal: this.state.draw.fair.rosterTotal,
+            param: this.state.draw.fair.param,
+            seed: this.state.draw.fair.seed,
+            seedText: this.state.draw.fair.seedText,
+            resultHash: this.state.draw.fair.resultHash,
+            picked: this.state.draw.fair.picked,
+          },
         },
         program: { index: this.state.program.index },
         quiz: {
@@ -2486,6 +2537,171 @@ class Store {
   }
 
   /** 从池子里不放回地抽 n 个人，用系统随机数 */
+  // ---------- 公证抽奖 ----------
+
+  /** 控制台要的那点东西（大屏走快照，不用这个） */
+  _fairView() {
+    const F = this.state.draw.fair;
+    return {
+      on: F.on, phase: F.phase, ruleVersion: F.ruleVersion, runId: F.runId,
+      rosterHash: F.rosterHash, rosterTotal: F.rosterTotal,
+      param: F.param, seed: F.seed, seedText: F.seedText,
+      resultHash: F.resultHash, picked: F.picked, round: F.round,
+      record: F.record || null,
+      busy: F.busy, lastError: F.lastError, hint: F.hint,
+    };
+  }
+
+  /**
+   * 锁定名单：算指纹、留预览。**只在取数之前做**，做完这一轮名单就不再接受改动了。
+   * 指纹进种子，等于把"名单当时长什么样"钉死在结果里。
+   */
+  _fairLockRoster() {
+    const F = this.state.draw.fair;
+    const roster = fair.rosterOf(this.participants);
+    F.rosterHash = roster.hash;
+    F.rosterTotal = roster.rows.length;
+    // 大屏最多摆 120 个名字，再多就画不下了；完整名单在存档里
+    F.rosterPreview = roster.rows.slice(0, 120);
+    return roster;
+  }
+
+  /**
+   * 开一轮公证抽奖。
+   *
+   * 顺序不能乱：先锁名单拿指纹，再去取已经签名完成的信标轮次，最后算种子洗牌。
+   * 取数失败就退回名单屏、把原因写在控制台上 —— 绝不能悄悄退回系统随机数，
+   * 那样等于毁掉整场公证的意义。
+   */
+  async _fairStart() {
+    const S = this.state;
+    const D = S.draw;
+    const F = D.fair;
+    if (F.busy) return { ok: false, error: '上一轮还在取数，稍等一下' };
+    if (!F.on) return { ok: false, error: '先打开公证模式' };
+    if (D.rounds.length && !D.rounds[D.round]) return { ok: false, error: '排好的轮次都走完了' };
+    const plan = D.rounds.length ? D.rounds[D.round] : null;
+    const count = Math.max(1, Math.min(20, plan ? plan.people : (D.count || 1)));
+    const dedupe = plan ? plan.dedupe : D.excludeWinners;
+    const prize = plan ? plan.prize : '';
+
+    const roster = this._fairLockRoster();
+    if (!roster.rows.length) return { ok: false, error: '名单是空的，先导入名单' };
+
+    F.busy = true;
+    F.lastError = '';
+    F.phase = 'param';
+    F.param = null;
+    F.seed = '';
+    F.seedText = '';
+    F.resultHash = '';
+    F.picked = [];
+    if (!F.runId) F.runId = 'rk' + Date.now().toString(36);
+    S.scene = 'draw';
+    this.touch();
+
+    let p;
+    try {
+      // afterRound 传上一轮用掉的信标轮次：保证这轮拿到的是更新的那一轮，
+      // 同一轮里连抽两次不会共用同一个随机值
+      p = await fair.pickParam({ afterRound: F.beaconRound || 0 });
+    } catch (e) {
+      p = { ok: false, failures: [{ why: String((e && e.message) || e) }] };
+    }
+    if (!p.ok) {
+      F.busy = false;
+      F.phase = 'roster';
+      F.lastError = '取不到随机信标：' + (p.failures || []).map((f) => f.key + ' ' + f.why).join('；')
+        + '。公证模式不会退回本地随机数，' + F.hint;
+      this._save();
+      this.touch();
+      return { ok: false, error: F.lastError };
+    }
+
+    // 只有取到数才动轮次号：失败的那次不能占掉一轮
+    const round = (D.round || 0) + 1;
+    const src = p.source;
+    const paramView = {
+      sourceKey: src.key,
+      sourceName: src.name,
+      sourceBrief: src.brief,
+      api: src.api,
+      note: src.note,
+      d: p.bar.d,
+      fieldNames: src.fieldNames,
+      fields: p.bar.fields,
+      fetchedAt: p.fetchedAt,
+      lagS: Math.round(p.lagMs / 1000),
+      rawSha256: fair.sha256(p.raw || ''),
+      rawLen: String(p.raw || '').length,
+      // 信标凭据单独拎出来，大屏侧边栏和导出图都要逐字印上
+      beacon: p.beacon ? {
+        round: p.beacon.round,
+        period: p.beacon.period,
+        randomness: p.beacon.randomness,
+        signature: p.beacon.signature,
+        publicKey: p.beacon.publicKey,
+        chainHash: p.beacon.chainHash,
+        producedAt: p.bar.d,
+        crossChecked: p.crossChecked || 1,
+        sources: p.sources || [src.key],
+      } : null,
+    };
+
+    const at = Date.now();
+    const r = fair.runFairDraw({
+      participants: this.participants,
+      winners: this.winners,
+      count,
+      exclude: dedupe,
+      round,
+      param: p,
+      roster,
+      runId: F.runId,
+      at,
+      root: this.root,
+    });
+    if (!r.ok) {
+      F.busy = false;
+      F.phase = 'roster';
+      F.lastError = r.error || '抽不出来';
+      this.touch();
+      return { ok: false, error: F.lastError };
+    }
+
+    F.busy = false;
+    F.phase = 'result';
+    F.round = round;
+    // 记下这轮用掉的信标轮次，下一轮必须比它大
+    if (p.beacon) F.beaconRound = p.beacon.round;
+    F.param = paramView;
+    F.seed = r.rec.seed.hash;
+    F.seedText = r.rec.seed.text;
+    F.resultHash = r.rec.resultHash;
+    F.picked = r.rec.picked;
+    F.record = { runId: r.rec.runId, round: r.rec.round };
+
+    D.round = round;
+    D.prize = prize;
+    const list = r.rec.picked.map((w) => ({ name: w.name, seat: w.seat || '', prize }));
+    list.forEach((w) => this.winners.push({ name: w.name, seat: w.seat, prize, at, round }));
+    D.lastResults = list;
+    D.last = list.map((w) => w.name).join('、');
+    D.candidates = this.participants.map((x) => x.name);
+
+    this._save();
+    this.touch();
+    this._broadcast('draw_result', { winners: list, round, prize, fair: true });
+    return {
+      ok: true,
+      round,
+      picked: r.rec.picked,
+      seed: F.seed,
+      resultHash: F.resultHash,
+      param: paramView,
+    };
+  }
+
   _pickWinners(n, exclude) {
     const pool = this._pool(exclude).slice();
     const out = [];
@@ -3140,6 +3356,49 @@ class Store {
         this._savePolicy();
         this.touch();
         return { ok: true, mode: W.mode, total: W.people.length };
+      }
+      // 公证抽奖：四步走。规则和名单必须在取数之前公示完，这是整个公证的前提。
+      // 名单一旦锁定，这一轮就不再接受增删 —— 指纹就是承诺，改一个人就变
+      case 'fair': {
+        const F = this.state.draw.fair;
+        const a = args.action || 'view';
+        if (a === 'view') return { ok: true, fair: this._fairView() };
+        if (a === 'mode') {
+          F.on = args.on !== false;
+          F.lastError = '';
+          if (F.on) {
+            F.phase = 'rules';
+            if (!F.runId) F.runId = 'rk' + Date.now().toString(36);
+            this._fairLockRoster();
+          } else {
+            F.phase = 'idle';
+          }
+          this._save();
+          this.touch();
+          return { ok: true, on: F.on, phase: F.phase };
+        }
+        if (a === 'phase') {
+          const ph = String(args.phase || '');
+          if (!['idle', 'rules', 'roster', 'param', 'result'].includes(ph)) {
+            return { ok: false, error: '未知阶段' };
+          }
+          if (ph === 'roster') this._fairLockRoster();
+          F.phase = ph;
+          F.lastError = '';
+          this._save();
+          this.touch();
+          return { ok: true, phase: ph, rosterTotal: F.rosterTotal, rosterHash: F.rosterHash };
+        }
+        if (a === 'start') return this._fairStart();
+        if (a === 'reset') {
+          F.param = null; F.seed = ''; F.seedText = ''; F.resultHash = ''; F.picked = [];
+          F.phase = F.on ? 'roster' : 'idle';
+          F.lastError = '';
+          this._save();
+          this.touch();
+          return { ok: true };
+        }
+        return { ok: false, error: '未知公证指令' };
       }
       // 抽奖
       case 'draw': {

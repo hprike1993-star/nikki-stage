@@ -15,6 +15,8 @@ const os = require('os');
 const crypto = require('crypto');
 const { Store } = require('./store');
 const live = require('../tools/live');
+// 公证抽奖存档的读取（导出图片时用）
+const fairCore = require('./fair');
 
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC = path.join(__dirname, 'public');
@@ -364,6 +366,19 @@ async function handle(req, res) {
     return res.end(r.csv);
   }
 
+  // 公证抽奖的存档：控制台导出图片时要把那一轮的原件读回去（名单、种子、行情、结果）
+  if (method === 'GET' && p === '/api/draw/fair/record') {
+    const t = url.searchParams.get('t') || '';
+    if (!isLocal(req) && t !== CONTROL_TOKEN) {
+      return sendJson(res, 403, { ok: false, error: '没有控制权限' });
+    }
+    const runId = url.searchParams.get('runId') || '';
+    const round = Number(url.searchParams.get('round') || 0);
+    const rec = runId && round ? fairCore.loadRecord(ROOT, runId, round) : fairCore.loadLatest(ROOT);
+    if (!rec) return sendJson(res, 404, { ok: false, error: '还没存过公证记录' });
+    return sendJson(res, 200, { ok: true, rec });
+  }
+
   // 一键备份：直接把 zip 甩给浏览器存盘，不落临时文件
   if (method === 'GET' && p === '/api/backup') {
     const t = url.searchParams.get('t') || '';
@@ -457,7 +472,7 @@ async function handle(req, res) {
     if (!body) return sendJson(res, 400, { ok: false, error: '请求格式不对' });
     const tokenOk = isLocal(req) || body.token === CONTROL_TOKEN;
     if (!tokenOk) return sendJson(res, 403, { ok: false, error: '没有控制权限' });
-    const result = store.command(body.cmd, body.args || {});
+    const result = await store.command(body.cmd, body.args || {});
     return sendJson(res, result.ok === false ? 400 : 200, result);
   }
 

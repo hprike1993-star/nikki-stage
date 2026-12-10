@@ -233,6 +233,7 @@ function render(s) {
   $('drawMeta').textContent = `名单 ${s.participantList.length} 人 · 已开 ${s.draw.round || 0} 轮 · 共出 ${winners.length} 人`;
   $('drawExclude').checked = !!s.draw.excludeWinners;
   if (document.activeElement !== $('drawCount')) $('drawCount').value = s.draw.count || 1;
+  renderFairPanel(s);
 
   // 轮次编排：排了就把下一轮是什么写在标题右边
   renderDrawRounds(s.draw);
@@ -1289,6 +1290,9 @@ $('drawCount').addEventListener('change', (e) => {
   send('draw', { action: 'count', value: Number(e.target.value) });
 });
 $('drawStart').addEventListener('click', async () => {
+  // 公证模式开着的时候，「开始抽奖」也走公证那条路，免得两个按钮各抽各的
+  const F = (state && state.draw && state.draw.fair) || {};
+  if (F.on) { $('fairDraw').click(); return; }
   const r = await send('draw', { action: 'start' });
   if (r && r.ok) toast('开始抽取，等大屏落定');
 });
@@ -2594,5 +2598,240 @@ $('biliTest').addEventListener('click', async () => {
     $('biliTestMeta').textContent = '会真连几秒，看能不能收到弹幕';
   }
 });
+
+/* ---------- 公证抽奖（2026-12-10） ---------- */
+
+function renderFairPanel(s) {
+  const F = (s && s.draw && s.draw.fair) || {};
+  const on = !!F.on;
+  if (document.activeElement !== $('fairOn')) $('fairOn').checked = on;
+  const phaseName = {
+    idle: '未开始', rules: '规则公示中', roster: '名单公示中',
+    param: '正在取数', result: '已开奖',
+  }[F.phase] || (F.phase || '—');
+  $('fairMeta').textContent = on ? ('第 ' + (F.round || 0) + ' 轮 · ' + phaseName) : '未开启';
+  const bits = [];
+  if (on) {
+    bits.push('名单 ' + (F.rosterTotal || 0) + ' 人');
+    bits.push('指纹 ' + ((F.rosterHash || '').slice(0, 12) || '—'));
+    if (F.param) bits.push('参数 ' + (F.param.sourceBrief || '') + ' ' + (F.param.d || ''));
+    if (F.lastError) bits.push('⚠ ' + F.lastError);
+  }
+  $('fairState').textContent = bits.join(' · ');
+  if (F.hint && document.activeElement !== $('fairHint')) $('fairHint').textContent = on ? F.hint : $('fairHint').dataset.def || $('fairHint').textContent;
+}
+
+$('fairHint').dataset.def = $('fairHint').textContent;
+
+$('fairOn').addEventListener('change', async (e) => {
+  const r = await send('fair', { action: 'mode', on: e.target.checked });
+  if (r && r.ok) {
+    toast(e.target.checked ? '公证模式已开启，先公示规则再公示名单' : '公证模式已关闭，回到普通抽奖');
+  }
+});
+$('fairRules').addEventListener('click', () => send('fair', { action: 'phase', phase: 'rules' })
+  .then((r) => { if (r && r.ok) toast('大屏已切到规则公示'); }));
+$('fairRoster').addEventListener('click', () => send('fair', { action: 'phase', phase: 'roster' })
+  .then((r) => {
+    if (!r || !r.ok) return;
+    toast('大屏已切到名单公示，' + r.rosterTotal + ' 人，指纹 ' + String(r.rosterHash || '').slice(0, 10));
+  }));
+$('fairDraw').addEventListener('click', async () => {
+  const btn = $('fairDraw');
+  btn.disabled = true;
+  $('fairMeta').textContent = '正在取随机信标…';
+  const r = await send('fair', { action: 'start' });
+  btn.disabled = false;
+  if (r && r.ok) {
+    const p = r.param || {};
+    toast('第 ' + r.round + ' 轮开奖：' + (r.picked || []).map((x) => x.name).join('、')
+      + '（' + (p.sourceBrief || '') + ' ' + (p.d || '') + '）');
+  }
+});
+
+async function fetchFairRecord() {
+  const F = (state && state.draw && state.draw.fair) || {};
+  let q = '/api/draw/fair/record?t=' + encodeURIComponent(TOKEN);
+  if (F.record && F.record.runId && F.record.round) {
+    q += '&runId=' + encodeURIComponent(F.record.runId) + '&round=' + F.record.round;
+  }
+  const r = await fetch(q);
+  const j = await r.json().catch(() => ({ ok: false }));
+  return j.ok ? j.rec : null;
+}
+
+/* 一张图装下三份数据：规则、名单、参数与结果。
+   事后把这张图发出去，任何人按图上的步骤自己算一遍，能算出一模一样的中奖名单 */
+function exportFairImage() {
+  fetchFairRecord().then((rec) => {
+    if (!rec) return toast('还没有公证记录，先开一轮', true);
+    const W = 1080;
+    const PAD = 56;
+    const CW = W - PAD * 2;
+    const DPR = 2;
+    // 先画在一张够高的临时画布上，画完再按实际高度裁出来 —— 名单长短不定，
+    // 算两遍高度容易算歪，裁一次最省事
+    const tmp = document.createElement('canvas');
+    tmp.width = W * DPR;
+    tmp.height = 6000 * DPR;
+    const ctx = tmp.getContext('2d');
+    ctx.scale(DPR, DPR);
+    const bg = ctx.createLinearGradient(0, 0, 0, 6000);
+    bg.addColorStop(0, '#171021');
+    bg.addColorStop(1, '#251633');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, 6000);
+    const rg = ctx.createRadialGradient(W * 0.12, -80, 0, W * 0.12, -80, W * 0.9);
+    rg.addColorStop(0, 'rgba(240,150,190,0.16)');
+    rg.addColorStop(1, 'rgba(240,150,190,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, W, 1600);
+
+    const F_TITLE = '700 40px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const F_SEC = '700 25px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const F_BODY = '19px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const F_SMALL = '16px "Microsoft YaHei", "PingFang SC", sans-serif';
+    const F_MONO = '15px Consolas, "Cascadia Mono", monospace';
+    const C_TXT = '#f2ecf4';
+    const C_DIM = '#a99cb2';
+    const C_PINK = '#f0a6c4';
+    const C_GOLD = '#f2d8a8';
+
+    function wrap(text, maxW, font) {
+      ctx.font = font;
+      const out = [];
+      let cur = '';
+      const chars = String(text == null ? '' : text).split('');
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        if (ch === '\n') { out.push(cur); cur = ''; continue; }
+        if (cur && ctx.measureText(cur + ch).width > maxW) { out.push(cur); cur = ch; } else cur += ch;
+      }
+      if (cur) out.push(cur);
+      return out;
+    }
+
+    let y = 66;
+    ctext(ctx, '公证抽奖 · 存档', PAD, y, F_TITLE, C_TXT);
+    y += 34;
+    ctext(ctx, '第 ' + rec.round + ' 轮 · 规则版本 ' + rec.ruleVersion + ' · 生成于 '
+      + new Date().toLocaleString('zh-CN'), PAD, y, F_SMALL, C_DIM);
+    y += 34;
+
+    function section(no, title) {
+      y += 18;
+      ctx.fillStyle = 'rgba(240,166,196,0.10)';
+      ctx.fillRect(PAD, y - 22, CW, 40);
+      ctext(ctx, '①②③④'.charAt(no - 1) + '  ' + title, PAD + 14, y + 6, F_SEC, C_PINK);
+      y += 42;
+    }
+    function body(text, color, font) {
+      const lines = wrap(text, CW, font || F_BODY);
+      lines.forEach((ln) => {
+        ctext(ctx, ln, PAD + 14, y, font || F_BODY, color || C_TXT);
+        y += font && font.indexOf('15px') > 0 ? 22 : 30;
+      });
+    }
+
+    // ① 规则
+    section(1, '随机规则（本场采用的算法）');
+    if (rec.beacon) {
+      body('1. 抽奖开始前先锁定名单，按「序号|昵称|座号」逐行拼成文本，取 SHA-256 当名单指纹，公示后不再增删。');
+      body('2. 随机参数取自 drand 公共随机信标 —— 由全球多家独立机构共同维护，每 30 秒产生一轮随机数，全年 24 小时不停。');
+      body('3. 只取按下开始之前就已经产出并签名完毕的那一轮，正在生成的轮次绝不使用。');
+      body('4. 两个独立节点同时查询，轮次号与随机值必须完全一致才采信，一家造假另一家当场戳穿。');
+      body('5. 种子 = SHA-256(规则版本 | 数据源 | 轮次产出时刻 | 信标轮次 | 随机值 | 名单指纹 | 抽奖轮次)。');
+      body('6. 用种子做拒绝采样的 Fisher-Yates 洗牌（每轮取 32 位无符号整数，超出范围的丢弃重取），取前 N 位即中奖者。');
+      body('7. 中奖者再按「序号|昵称」拼文本算 SHA-256，作为结果指纹。');
+    } else {
+      body('1. 抽奖开始前先锁定名单，按「序号|昵称|座号」逐行拼成文本，取 SHA-256 当名单指纹，公示后不再增删。');
+      body('2. 随机参数取自开奖之前已经走完的那一分钟行情，正在走的这一分钟绝不使用 —— 那一分钟在按下开始前就已经定死。');
+      body('3. 数据源：' + rec.source.name + '。字段：' + rec.source.fieldNames.join('、') + '。');
+      body('4. 种子 = SHA-256(规则版本 | 数据源 | 各项行情 | 名单指纹 | 轮次)。');
+      body('5. 用种子做拒绝采样的 Fisher-Yates 洗牌（每轮取 32 位无符号整数，超出范围的丢弃重取），取前 N 位即中奖者。');
+      body('6. 中奖者再按「序号|昵称」拼文本算 SHA-256，作为结果指纹。');
+    }
+
+    // ② 名单
+    section(2, '抽奖名单（' + rec.roster.total + ' 人）');
+    const cols = 4;
+    const colW = CW / cols;
+    const rowH = 26;
+    const rows = rec.roster.rows;
+    for (let i = 0; i < rows.length; i += cols) {
+      for (let c = 0; c < cols; c++) {
+        const it = rows[i + c];
+        if (!it) continue;
+        const cell = it.i + '. ' + it.name + (it.seat ? '（' + it.seat + '）' : '');
+        ctext(ctx, cell, PAD + 14 + c * colW, y, F_SMALL, C_TXT);
+      }
+      y += rowH;
+    }
+    y += 8;
+    body('名单指纹 SHA-256：' + rec.roster.hash, C_GOLD, F_MONO);
+
+    // ③ 参数
+    section(3, '随机参数（公开可查）');
+    if (rec.beacon) {
+      const B = rec.beacon;
+      body('数据源：' + rec.source.name);
+      body('信标轮次 #' + B.round + '　产出时刻 ' + (B.producedAt || '') + '　周期 ' + B.period + ' 秒');
+      body('随机值：' + B.randomness, C_GOLD, F_MONO);
+      body('签名：' + B.signature, C_DIM, F_MONO);
+      body('公钥：' + B.publicKey, C_DIM, F_MONO);
+      body('抓取时刻：' + new Date(rec.param.fetchedAt).toLocaleString('zh-CN')
+        + '，距该轮产出 ' + rec.param.lagS + ' 秒；'
+        + (B.crossChecked > 1 ? '两个独立节点交叉核对一致' : '仅单节点返回'));
+      body('查证地址：https://' + (rec.source.host || 'api.drand.sh') + '/public/' + B.round
+        + '（链哈希 ' + String(B.chainHash || '').slice(0, 16) + '…）');
+      body('接口原文长度 ' + rec.param.rawLen + ' 字节，原文 SHA-256：' + rec.param.rawSha256, C_GOLD, F_MONO);
+    } else {
+      body('数据源：' + rec.source.name);
+      body('取值分钟：' + rec.param.d + '（' + (rec.source.note || '') + '）');
+      body(rec.source.fieldNames.map((n, i) => n + ' ' + rec.param.fields[i]).join('　　'));
+      body('抓取时刻：' + new Date(rec.param.fetchedAt).toLocaleString('zh-CN')
+        + '，距该分钟收盘 ' + rec.param.lagS + ' 秒');
+      body('接口原文长度 ' + rec.param.rawLen + ' 字节，原文 SHA-256：' + rec.param.rawSha256, C_GOLD, F_MONO);
+    }
+    body('种子 SHA-256：' + rec.seed.hash, C_GOLD, F_MONO);
+    body('种子原文：' + rec.seed.text, C_DIM, F_MONO);
+
+    // ④ 结果
+    section(4, '抽奖结果');
+    const names = rec.picked.map((w) => w.name + (w.seat ? '（' + w.seat + '）' : '')).join('　');
+    ctx.font = '700 30px "Microsoft YaHei", sans-serif';
+    const winLines = wrap(names, CW - 28, '700 30px "Microsoft YaHei", sans-serif');
+    winLines.forEach((ln) => {
+      ctext(ctx, ln, PAD + 14, y + 4, '700 30px "Microsoft YaHei", sans-serif', C_GOLD);
+      y += 44;
+    });
+    y += 6;
+    body('结果指纹 SHA-256：' + rec.resultHash, C_GOLD, F_MONO);
+
+    // 复算步骤
+    y += 20;
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(PAD, y - 18, CW, 1);
+    y += 16;
+    ctext(ctx, '怎么自己验', PAD + 14, y, F_SEC, C_PINK);
+    y += 34;
+    body('一、把 ② 的名单按「序号|昵称|座号」逐行拼接，算 SHA-256，应得 ② 末尾那串。');
+    body('二、把 ③ 的规则版本、数据源标识、各项数值、名单指纹、轮次用「|」连起来，算 SHA-256，应得 ③ 里的种子。');
+    body('三、用种子做拒绝采样 + Fisher-Yates 洗牌，前 N 位应与 ④ 完全一致。');
+
+    y += 26;
+    ctext(ctx, 'NikkiStage · 公证抽奖 · ' + rec.ruleVersion, PAD + 14, y, F_SMALL, C_DIM);
+
+    const H = Math.ceil(y + 42);
+    const out = document.createElement('canvas');
+    out.width = W * DPR;
+    out.height = H * DPR;
+    out.getContext('2d').drawImage(tmp, 0, 0, W * DPR, H * DPR, 0, 0, W * DPR, H * DPR);
+    saveCanvas(out, '公证抽奖-第' + rec.round + '轮-' + rec.runId + '.png');
+    toast('已导出公证图：第 ' + rec.round + ' 轮');
+  });
+}
+
+$('fairImg').addEventListener('click', exportFairImage);
 
 init();

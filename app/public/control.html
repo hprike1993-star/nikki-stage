@@ -359,6 +359,19 @@
     </div>
 
     <div class="card">
+      <div class="card-h">公证抽奖 <span class="hint" id="fairMeta"></span></div>
+      <div class="row gap">
+        <label class="switch"><input type="checkbox" id="fairOn" /> 开启公证模式</label>
+        <button class="ghost" id="fairRules">公示规则</button>
+        <button class="ghost" id="fairRoster">公示名单</button>
+        <button class="primary" id="fairDraw">公证开奖</button>
+        <button class="ghost" id="fairImg">导出公证图</button>
+      </div>
+      <div class="hint" id="fairHint">开启后「开始抽奖」改走公证流程：先公示规则和名单，再取 drand 公共随机信标里已经签名完成的那一轮当随机参数，结果和参数一起印在导出图上，任何人都能复算。</div>
+      <div class="hint" id="fairState"></div>
+    </div>
+
+    <div class="card">
       <div class="card-h">轮次编排 <span class="hint" id="drawRoundsMeta"></span></div>
       <div class="list rt-list" id="drawRounds"></div>
       <div class="row gap">

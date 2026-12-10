@@ -616,6 +616,8 @@ function apply(s) {
       }
     }
   }
+  // 公证模式的规则屏 / 名单屏 / 取数屏，以及结果页右侧的参数卡
+  if (window.renderFairScene) window.renderFairScene(s);
 
   // 投票
   renderVote(s.vote);

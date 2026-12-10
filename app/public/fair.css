@@ -1,0 +1,127 @@
+/* ---------- 公证抽奖（2026-12-10） ----------
+   一屏只讲一件事：规则 → 名单 → 取数 → 结果。
+   前三屏盖在主画面上，结果页在右侧挂一条常驻参数卡，
+   让"这个随机数从哪来、什么时候取的、取的什么值"始终看得见。 */
+.dwf-off { display: none !important; }
+
+.dwf {
+  position: absolute; inset: 0; z-index: 5;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  padding: 76px 110px;
+  text-align: center;
+  /* 底下压着的是抽奖卡片，得先糊掉再讲规则，不然两套东西叠在一起看不清 */
+  background:
+    radial-gradient(1200px 700px at 50% 42%, rgba(245, 169, 196, 0.12), rgba(0, 0, 0, 0)),
+    rgba(17, 11, 24, 0.94);
+  backdrop-filter: blur(6px);
+}
+.dwf-kicker {
+  font-size: 19px; letter-spacing: 12px; color: var(--ink-soft);
+  margin-bottom: 30px; text-indent: 12px;
+}
+.dwf-title {
+  font-size: 44px; font-weight: 600; letter-spacing: 3px; color: #fff;
+  margin-bottom: 36px;
+  text-shadow: 0 0 44px rgba(245, 169, 196, 0.28);
+}
+.dwf-body { width: 100%; max-width: 1520px; }
+.dwf-foot {
+  margin-top: 34px; font-size: 19px; letter-spacing: 1px;
+  color: var(--ink-soft); line-height: 1.7;
+}
+
+/* 规则：一条一句话，左边粉色序号 */
+.dwf-rule {
+  display: flex; gap: 18px; text-align: left;
+  font-size: 25px; line-height: 1.82; color: rgba(255, 255, 255, 0.92);
+  margin-bottom: 13px;
+}
+.dwf-rule i {
+  flex: 0 0 auto; width: 42px; height: 42px; margin-top: 4px;
+  border-radius: 50%; font-style: normal;
+  font-size: 19px; line-height: 42px; text-align: center;
+  color: #2a1220; background: rgba(245, 169, 196, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+.dwf-rule code {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 22px; color: var(--gold);
+  background: rgba(242, 216, 168, 0.10);
+  padding: 1px 8px; border-radius: 6px;
+}
+
+/* 名单：六列，人数多就压缩字号，别让一屏装不下 */
+.dwf-names {
+  display: grid; grid-template-columns: repeat(6, 1fr);
+  gap: 9px 24px; text-align: left;
+}
+.dwf-names[data-n="many"] { grid-template-columns: repeat(8, 1fr); gap: 7px 16px; }
+.dwf-names[data-n="many"] .dwf-name { font-size: 18px; }
+.dwf-name {
+  font-size: 23px; color: rgba(255, 255, 255, 0.93);
+  padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dwf-name em {
+  font-style: normal; font-variant-numeric: tabular-nums;
+  font-size: 15px; color: rgba(245, 169, 196, 0.85); margin-right: 8px;
+}
+.dwf-more { margin-top: 18px; font-size: 19px; color: var(--ink-soft); }
+.dwf-hash {
+  margin-top: 24px; font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 17px; line-height: 1.6; color: var(--gold);
+  word-break: break-all; letter-spacing: 0.4px;
+}
+.dwf-hash b { color: var(--ink-soft); font-weight: 400; font-family: inherit; }
+
+/* 取数中：转着圈等那一分钟收盘 */
+.dwf-scan { font-size: 27px; color: rgba(255, 255, 255, 0.86); line-height: 2; }
+.dwf-scan em { font-style: normal; color: var(--pink); }
+.dwf-dots::after {
+  content: '';
+  animation: dwfDots 1.4s steps(4, end) infinite;
+}
+@keyframes dwfDots {
+  0% { content: ''; }
+  25% { content: '·'; }
+  50% { content: '··'; }
+  75% { content: '···'; }
+  100% { content: ''; }
+}
+
+/* 结果页右侧参数卡 */
+.dwp {
+  position: absolute; right: 30px; top: 50%; transform: translateY(-50%);
+  z-index: 6; width: 306px; padding: 24px 22px 22px;
+  border-radius: 20px; text-align: left;
+  background: rgba(18, 12, 26, 0.78);
+  border: 1px solid rgba(245, 169, 196, 0.26);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(7px);
+}
+.dwp-h {
+  font-size: 15px; letter-spacing: 3px; color: var(--pink);
+  margin-bottom: 12px; text-indent: 3px;
+}
+.dwp-src { font-size: 17px; line-height: 1.5; color: #fff; margin-bottom: 14px; }
+.dwp-row {
+  display: flex; justify-content: space-between; gap: 10px;
+  font-size: 15px; line-height: 1.95; color: rgba(255, 255, 255, 0.78);
+}
+.dwp-row b {
+  color: #fff; font-weight: 500;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.3px;
+}
+.dwp-row b.big { font-size: 19px; color: var(--gold); }
+.dwp-sep { height: 1px; background: rgba(255, 255, 255, 0.10); margin: 12px 0; }
+.dwp-hash {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 10.5px; line-height: 1.55; word-break: break-all;
+  color: rgba(242, 216, 168, 0.8);
+}
+.dwp-hash b { color: rgba(255, 255, 255, 0.45); font-weight: 400; font-family: inherit; }
+
+/* 参数卡亮着的时候，主画面让出右边一条，卡片别压着名字 */
+.scene[data-scene="draw"].dwp-on .dw-wrap { padding-right: 390px; }
+.scene[data-scene="draw"].dwp-on .dw-cards { max-width: 1360px; }
