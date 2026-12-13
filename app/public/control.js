@@ -249,14 +249,47 @@ function render(s) {
     if (!byRound.has(r)) byRound.set(r, []);
     byRound.get(r).push(w);
   });
+  // 回看：把每一轮填进下拉框，标出「正在看」和「最新」的那一轮
+  const viewRound = s.draw.viewRound || 0;
+  const lastRound = s.draw.round || 0;
+  const sel = $('drawPickRound');
+  const roundsAll = [...byRound.keys()].sort((a, b) => b - a);   // 新的在上
+  const optSig = roundsAll.join(',') + '@' + viewRound + '@' + lastRound;
+  if (sel.dataset.sig !== optSig) {
+    sel.dataset.sig = optSig;
+    sel.innerHTML = '<option value="">选一轮放回大屏…</option>' + roundsAll.map((r) => {
+      const rows = byRound.get(r);
+      const tags = [];
+      if (r === lastRound) tags.push('最新');
+      if (viewRound === r) tags.push('正在看');
+      if (viewRound === 0 && r === lastRound) tags.push('跟播');
+      const label = `第 ${r} 轮 · ${rows.map((w) => w.name).join('、')}`;
+      return `<option value="${r}">${esc(label)}${tags.length ? '（' + tags.join(' · ') + '）' : ''}</option>`;
+    }).join('');
+  }
+  // 正在看哪一轮：跟着最新走时是空的，手动回看时选中那一轮
+  if (document.activeElement !== sel) sel.value = viewRound ? String(viewRound) : '';
+
   renderFeed('drawFeed', [...byRound.keys()].sort((a, b) => a - b).map((r) => {
     const rows = byRound.get(r);
     const prize = (rows.find((w) => w.prize) || {}).prize || '';
-    return `<b>第 ${r} 轮${prize ? ' · ' + esc(prize) : ''}</b><span>${rows.map((w) =>
+    const flag = viewRound === r ? '<em class="now">正在看</em>' : '';
+    return `<b>第 ${r} 轮${prize ? ' · ' + esc(prize) : ''}${flag}</b><span>${rows.map((w) =>
       esc(w.name) + (w.seat ? ' · ' + esc(w.seat) : '')
       + `<button class="x" data-wdel="${esc(w.name)}" data-wround="${r}" title="把这个人从中奖名单里去掉">✕</button>`
     ).join('、')}</span>`;
   }));
+
+  // 落盘情况：存到哪、什么时候、成没成
+  const saved = s.draw.lastSaved;
+  const savedDir = (s.drawSaved && s.drawSaved.dir) || s.draw.saveDir || 'data/draw-results';
+  const savedCount = (s.drawSaved && (s.drawSaved.rounds || []).length) || 0;
+  $('drawSaveMeta').textContent = saved
+    ? (saved.ok === false
+      ? '⚠ 上一轮没存上：' + (saved.error || '磁盘写不进去') + '，点「补存一次」再试'
+      : `上一轮已存到 ${saved.file || savedDir}（${saved.at ? new Date(saved.at).toLocaleTimeString('zh-CN') : '刚刚'}）· 本地共 ${savedCount} 轮`)
+    : `每抽完一轮自动存一份到 ${savedDir}，本地已有 ${savedCount} 轮`;
+  $('drawSaveMeta').classList.toggle('warn', !!(saved && saved.ok === false));
 
   // 投票
   renderVote(s.vote);
@@ -499,14 +532,19 @@ function bindQueue(kind) {
 }
 Object.keys(QP).forEach(bindQueue);
 
-function renderFeed(id, rows) {
+function renderFeed(id, rows, opts) {
   const box = $(id);
   const sig = rows.join('|');
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
+  // 用户在翻旧记录时别把人家拽回底部：只有原本就在底部（或者从没动过）才自动跟到最新
+  const stick = !opts || opts.stick !== false;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+  const keep = box.scrollTop;
   // 每条包一层 .item：.feed 的样式是按 .item 写的，裸着塞进去会一行一个标签竖着堆
   box.innerHTML = rows.map((r) => `<div class="item">${r}</div>`).join('');
-  box.scrollTop = box.scrollHeight;
+  if (stick && atBottom) box.scrollTop = box.scrollHeight;
+  else if (!atBottom) box.scrollTop = keep;
 }
 
 function renderVote(v) {
@@ -1290,9 +1328,23 @@ $('drawCount').addEventListener('change', (e) => {
   send('draw', { action: 'count', value: Number(e.target.value) });
 });
 $('drawStart').addEventListener('click', async () => {
-  // 公证模式开着的时候，「开始抽奖」也走公证那条路，免得两个按钮各抽各的
+  // 公证模式开着的时候，「开始抽奖」也走公证那条路，免得两个按钮各抽各的。
+  // 这是**唯一**能开新奖的入口：公证卡片里那些按钮只管公示和回看，不会抽
   const F = (state && state.draw && state.draw.fair) || {};
-  if (F.on) { $('fairDraw').click(); return; }
+  if (F.on) {
+    const btn = $('drawStart');
+    btn.disabled = true;
+    $('fairMeta').textContent = '正在取随机信标…';
+    const r = await send('fair', { action: 'start' });
+    btn.disabled = false;
+    if (r && r.ok) {
+      const p = r.param || {};
+      toast('第 ' + r.round + ' 轮开奖：' + (r.picked || []).map((x) => x.name).join('、')
+        + '（' + (p.sourceBrief || '') + ' ' + (p.d || '') + '）');
+      if (r.saved && r.saved.ok === false) toast('结果存本地失败：' + (r.saved.error || '不知道为啥'), true);
+    }
+    return;
+  }
   const r = await send('draw', { action: 'start' });
   if (r && r.ok) toast('开始抽取，等大屏落定');
 });
@@ -1745,6 +1797,21 @@ function buildWinnerCsv(list) {
 }
 
 $('drawBoard').addEventListener('click', () => send('set_scene', { scene: 'board' }));
+
+// 回看某一轮：只让大屏改放那一轮，不抽新的
+$('drawPickShow').addEventListener('click', async () => {
+  const v = $('drawPickRound').value;
+  if (!v) return toast('先在下拉框里选一轮', true);
+  const r = await send('draw', { action: 'viewRound', round: Number(v) });
+  if (r && r.ok) toast('大屏已放回第 ' + r.round + ' 轮（' + r.shown + ' 人）');
+});
+$('drawPickClear').addEventListener('click', async () => {
+  const r = await send('draw', { action: 'viewRound', round: 0 });
+  if (r && r.ok) toast(r.round ? '已回到最新一轮：第 ' + r.round + ' 轮' : '还没有开奖记录');
+});
+// 记录一多就得能自己滚，别让主持人拿鼠标去找
+$('drawFeedTop').addEventListener('click', () => { const b = $('drawFeed'); b.scrollTop = 0; });
+$('drawFeedEnd').addEventListener('click', () => { const b = $('drawFeed'); b.scrollTop = b.scrollHeight; });
 
 // 中奖记录里单独摘一个人：撤整轮太重，人走了就得能单删
 $('drawFeed').addEventListener('click', async (e) => {
@@ -2636,17 +2703,15 @@ $('fairRoster').addEventListener('click', () => send('fair', { action: 'phase', 
     if (!r || !r.ok) return;
     toast('大屏已切到名单公示，' + r.rosterTotal + ' 人，指纹 ' + String(r.rosterHash || '').slice(0, 10));
   }));
-$('fairDraw').addEventListener('click', async () => {
-  const btn = $('fairDraw');
-  btn.disabled = true;
-  $('fairMeta').textContent = '正在取随机信标…';
-  const r = await send('fair', { action: 'start' });
-  btn.disabled = false;
-  if (r && r.ok) {
-    const p = r.param || {};
-    toast('第 ' + r.round + ' 轮开奖：' + (r.picked || []).map((x) => x.name).join('、')
-      + '（' + (p.sourceBrief || '') + ' ' + (p.d || '') + '）');
-  }
+// 「展示本轮结果」只把已经抽出来的那一轮放回大屏，绝不再抽一次。
+// 开奖只有页顶那个「开始抽奖」按钮能点——之前公证那格也有个「公证开奖」，
+// 点一下就真抽了，跟「看看刚才抽了谁」完全两回事
+$('fairShowResult').addEventListener('click', async () => {
+  const r = await send('fair', { action: 'phase', phase: 'result' });
+  if (!r || !r.ok) return toast('还没有开奖结果，先按上面的「开始抽奖」', true);
+  const F = (state && state.draw && state.draw.fair) || {};
+  const names = (F.picked || []).map((x) => x.name).join('、');
+  toast(names ? '大屏已放回第 ' + (F.round || 0) + ' 轮结果：' + names : '大屏已切到结果屏');
 });
 
 async function fetchFairRecord() {

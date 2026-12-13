@@ -147,6 +147,10 @@ function buildBackup(root, store) {
   const wanted = [];
   listFiles(path.join(root, 'config'), 'config', wanted);
   listFiles(path.join(root, 'media', 'skins'), 'media/skins', wanted);
+  // 抽奖结果和公证存档：这两个目录是「结果丢了就找不回来」的东西，
+  // 一键备份必须带上，不然换个机器就只剩 state.json 里那点最近记录
+  listFiles(path.join(root, 'data', 'draw-results'), 'data/draw-results', wanted);
+  listFiles(path.join(root, 'data', 'draw-archive'), 'data/draw-archive', wanted);
 
   const entries = [];
   const included = [];

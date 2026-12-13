@@ -1,31 +1,63 @@
-/* 暖暖生贺大屏 · 1920x1080 基准，整体由 JS 等比缩放 */
+/* 暖暖生贺大屏 · 1920×1080 基准，整体由 JS 等比缩放
+   ------------------------------------------------------------------
+   这套视觉的出发点不是「深色 + 粉金渐变」那种通用大屏，而是活动本身：
+   一场生日会，一份摊在会场上的请柬。
+   于是材料只用三样——深紫的夜、暖白的纸、描金的花；字用宋体说话，
+   数字和说明用黑体，规规矩矩站在旁边。
+   一屏只讲一件事，装饰能省就省，省下来的地方留给名字。
+   ------------------------------------------------------------------ */
+
 :root {
-  --ink: #fdf6f9;
-  --ink-soft: rgba(253, 246, 249, 0.72);
-  --pink: #f5a9c4;
-  --pink-deep: #e0749b;
-  --violet: #b58ce8;
-  --gold: #f2d8a8;
-  --bg0: #120a18;
-  --bg1: #241327;
-  --bg2: #3a1c3c;
+  /* 字：宋体说「事」，黑体说「数」 */
+  --font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --font-ui: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+
+  /* 夜 */
+  --plum-0: #150b13;
+  --plum-1: #24101f;
+  --plum-2: #3a1c31;
+
+  /* 纸 */
+  --paper: #f7ecdc;
+  --paper-2: #ecdfc9;
+  --ink-on-paper: #2b1725;
+
+  /* 描金 */
+  --gold: #d6ad6b;
+  --gold-2: #f0d6a4;
+  --gold-ink: #8a6a33;
+
+  /* 夜里的字 */
+  --ink: #fbf2e4;
+  --ink-soft: rgba(251, 242, 228, 0.62);
+  --ink-faint: rgba(251, 242, 228, 0.34);
+
+  /* 点色：玫瑰墨，只在需要被看见的那一处用 */
+  --rose: #cf8a9f;
+  --rose-deep: #a8475f;
+
+  /* 状态 */
+  --sage: #8fae86;
+  --brick: #d4787a;
 }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
+
 html, body {
   width: 100%; height: 100%;
   background: #000;
   overflow: hidden;
-  font-family: "HarmonyOS Sans SC", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  font-family: var(--font-ui);
   color: var(--ink);
   cursor: none;
 }
-#viewport { position: fixed; inset: 0; overflow: hidden; background: #05030a; }
+#viewport { position: fixed; inset: 0; overflow: hidden; background: #0b0509; }
 #stage {
   position: absolute; left: 50%; top: 50%;
   width: 1920px; height: 1080px;
   transform-origin: center center;
   overflow: hidden;
-  background: radial-gradient(120% 100% at 50% 0%, var(--bg2) 0%, var(--bg1) 45%, var(--bg0) 100%);
+  background: var(--plum-1);
 }
 
 /* 画面容器：边框压边时整块缩一缩挪一挪，只动画面，边框和弹幕留在外面 */
@@ -35,30 +67,47 @@ html, body {
   transition: transform 220ms ease;
 }
 
-/* ---------- 背景光斑 ---------- */
+/* ---------- 背景：夜、地平线、纸纹 ---------- */
 .bg-layer { position: absolute; inset: 0; z-index: 0; }
+.bg-layer::before {
+  /* 底色：上方偏紫、下方沉下去，像会场顶灯只照到一半 */
+  content: '';
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(120% 86% at 50% 4%, var(--plum-2) 0%, var(--plum-1) 46%, var(--plum-0) 100%);
+}
+.bg-horizon {
+  /* 地平线上那一道暖光：生日会现场最像「台上」的一处 */
+  position: absolute; left: 50%; bottom: -34%;
+  width: 1600px; height: 760px; margin-left: -800px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(214, 173, 107, 0.22), rgba(214, 173, 107, 0.06) 58%, transparent 74%);
+  filter: blur(10px);
+}
 .bg-glow {
-  position: absolute; border-radius: 50%; filter: blur(120px); opacity: 0.55;
-  animation: drift 26s ease-in-out infinite alternate;
+  position: absolute; border-radius: 50%;
+  filter: blur(150px);
+  opacity: 0.5;
 }
 .bg-glow.g1 {
-  width: 900px; height: 900px; left: -220px; top: -260px;
-  background: radial-gradient(circle, rgba(245, 169, 196, 0.55), transparent 65%);
+  width: 880px; height: 880px; left: -280px; top: -320px;
+  background: radial-gradient(circle, rgba(207, 138, 159, 0.30), transparent 66%);
 }
 .bg-glow.g2 {
-  width: 1000px; height: 1000px; right: -260px; bottom: -320px;
-  background: radial-gradient(circle, rgba(150, 120, 230, 0.5), transparent 65%);
-  animation-delay: -8s;
-}
-@keyframes drift {
-  from { transform: translate3d(0, 0, 0) scale(1); }
-  to { transform: translate3d(60px, 40px, 0) scale(1.12); }
+  width: 960px; height: 960px; right: -300px; bottom: -360px;
+  background: radial-gradient(circle, rgba(214, 173, 107, 0.26), transparent 66%);
 }
 .bg-grain {
+  /* 纸的颗粒：极淡的一层，投影上看不出来，但屏幕不再是一块死板的渐变 */
   position: absolute; inset: 0;
-  background-image: radial-gradient(rgba(255,255,255,0.035) 1px, transparent 1px);
-  background-size: 4px 4px;
-  opacity: 0.6;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px);
+  opacity: 0.7;
+}
+.bg-vignette {
+  position: absolute; inset: 0;
+  background: radial-gradient(118% 92% at 50% 46%, transparent 46%, rgba(6, 2, 5, 0.62) 100%);
 }
 
 /* ---------- 场景通用 ---------- */
@@ -73,38 +122,71 @@ html, body {
   transition: opacity 520ms ease, visibility 0s;
 }
 
-/* ---------- 待机 ---------- */
+/* 小标：中文、不拉满全大写、不用小字号硬撑场面 */
+.dm-head, .dw-kicker, .vt-kicker, .qz-kicker, .bd-kicker,
+.mt-kicker, .mt-award-kicker, .mu-label, .dwf-kicker {
+  font-family: var(--font-ui);
+  font-weight: 500;
+  color: var(--gold);
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
+}
+
+/* ---------- 待机：一份请柬 ---------- */
 .sb-wrap {
   position: absolute; inset: 0;
   display: flex; flex-direction: column;
   align-items: center; justify-content: center;
   text-align: center;
+  padding: 0 140px;
+}
+/* 一束光落在请柬上，这是全屏唯一「亮」的东西 */
+.sb-wrap::before {
+  content: '';
+  position: absolute; left: 50%; top: 46%;
+  width: 1180px; height: 760px; margin: -380px 0 0 -590px;
+  background: radial-gradient(closest-side, rgba(214, 173, 107, 0.17), rgba(214, 173, 107, 0.05) 56%, transparent 76%);
+  pointer-events: none;
 }
 .sb-kicker {
-  font-size: 20px; letter-spacing: 14px;
-  color: var(--ink-soft); margin-bottom: 34px;
-  text-indent: 14px;
+  position: relative;
+  font-size: 23px; line-height: 1;
+  margin-bottom: 44px;
 }
 .sb-title {
-  font-size: 132px; font-weight: 700; letter-spacing: 10px;
-  background: linear-gradient(180deg, #ffffff 10%, #ffe0ec 55%, #f2d8a8 100%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
+  position: relative;
+  font-family: var(--font-display);
+  font-size: 128px; font-weight: 500;
+  letter-spacing: 0.1em; text-indent: 0.1em;
   line-height: 1.16;
-  text-indent: 10px;
-  text-shadow: 0 10px 42px rgba(240, 150, 190, 0.28);
+  color: var(--ink);
+  text-shadow: 0 12px 48px rgba(12, 4, 10, 0.55);
 }
+/* 描金的一道细线，中间压一颗小菱形 */
 .sb-line {
-  width: 320px; height: 2px; margin: 44px 0 26px;
-  background: linear-gradient(90deg, transparent, var(--pink), transparent);
-  opacity: 0.85;
+  position: relative;
+  width: 460px; height: 1px; margin: 46px 0 34px;
+  background: linear-gradient(90deg, transparent, rgba(214, 173, 107, 0.9), transparent);
+}
+.sb-line::after {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px;
+  background: var(--gold);
+  transform: rotate(45deg);
+  box-shadow: 0 0 18px rgba(214, 173, 107, 0.7);
 }
 .sb-sub {
-  font-size: 30px; letter-spacing: 6px; color: var(--ink-soft);
+  position: relative;
+  font-family: var(--font-display);
+  font-size: 33px; font-weight: 300;
+  letter-spacing: 0.24em; text-indent: 0.24em;
+  color: var(--ink-soft);
 }
 .sb-clock {
-  position: absolute; bottom: 76px;
-  font-size: 26px; letter-spacing: 6px; color: rgba(253, 246, 249, 0.45);
+  position: absolute; bottom: 74px; left: 0; right: 0;
+  font-size: 27px; font-weight: 300;
+  letter-spacing: 0.2em; color: var(--ink-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -112,15 +194,15 @@ html, body {
 .dm-head {
   position: absolute; left: 88px; top: 62px;
   display: flex; align-items: center; gap: 18px;
-  font-size: 30px; letter-spacing: 8px; color: var(--ink-soft);
-  z-index: 12;
+  font-size: 24px; z-index: 12;
 }
 .dm-head-dot {
-  width: 12px; height: 12px; border-radius: 50%;
-  background: var(--pink); box-shadow: 0 0 22px var(--pink);
-  animation: pulse 1.8s ease-in-out infinite;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 16px rgba(214, 173, 107, 0.9);
+  animation: pulse 2.4s ease-in-out infinite;
 }
-@keyframes pulse { 0%,100%{opacity:1;transform:scale(1);} 50%{opacity:.45;transform:scale(.7);} }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.72); } }
 
 .dm-layer {
   position: absolute; inset: 0; z-index: 40;
@@ -131,11 +213,11 @@ html, body {
   white-space: nowrap;
   font-size: 46px;
   font-weight: 600;
-  letter-spacing: 1px;
+  letter-spacing: 0.02em;
   will-change: transform;
   contain: layout style;
-  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
-  padding: 4px 20px;
+  text-shadow: 0 4px 16px rgba(6, 2, 5, 0.85);
+  padding: 4px 22px;
   border-radius: 999px;
   /* 交给合成层跑，主线程只管往 DOM 里塞，几百条同时飞也不掉帧 */
   animation-name: dm-flow;
@@ -147,15 +229,18 @@ html, body {
   from { transform: translate3d(0, 0, 0); }
   to { transform: translate3d(calc(-100% - 1920px), 0, 0); }
 }
+/* 发弹幕的人：小一号、退后半步，让话本身站前面 */
 .dm-item .dm-nm {
-  font-size: 0.62em; opacity: 0.62; margin-right: 14px; font-weight: 400;
+  font-size: 0.58em; font-weight: 400;
+  color: var(--gold);
+  margin-right: 16px;
 }
 .dm-item.big { font-size: 58px; }
 /* 命中高亮词的弹幕：整条亮一圈，词再单独烧成金色 */
 .dm-item.hot {
-  text-shadow: 0 0 24px rgba(255, 208, 130, 0.85), 0 4px 18px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 0 26px rgba(240, 214, 164, 0.9), 0 4px 16px rgba(6, 2, 5, 0.85);
 }
-.dm-hl { font-style: normal; font-weight: 800; color: #ffd88a; }
+.dm-hl { font-style: normal; font-weight: 800; color: var(--gold-2); }
 /* 表情跟着字号走，别写死像素，4K 等比放大才不会变小 */
 .dm-em {
   height: 1.14em;
@@ -166,7 +251,7 @@ html, body {
 }
 
 /* ---------- 图片 ---------- */
-.img-stage { position: absolute; inset: 0; background: #06040a; }
+.img-stage { position: absolute; inset: 0; background: #0a0509; }
 .img-el {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
@@ -178,16 +263,18 @@ html, body {
 .img-el.on { opacity: 1; }
 .img-cap {
   position: absolute; left: 0; right: 0; bottom: 0;
-  padding: 120px 90px 56px;
-  font-size: 30px; letter-spacing: 4px;
-  color: rgba(255,255,255,0.9);
-  background: linear-gradient(transparent, rgba(0,0,0,0.72));
+  padding: 130px 90px 60px;
+  font-family: var(--font-display);
+  font-size: 32px; font-weight: 400;
+  letter-spacing: 0.12em;
+  color: rgba(251, 242, 228, 0.94);
+  background: linear-gradient(transparent, rgba(8, 3, 7, 0.8));
   text-align: center;
 }
 .img-badge {
   position: absolute; right: 46px; top: 40px;
-  font-size: 20px; letter-spacing: 3px;
-  color: rgba(255,255,255,0.5);
+  font-size: 19px; letter-spacing: 0.18em;
+  color: var(--ink-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -211,51 +298,55 @@ html, body {
 .ppt-el.on { opacity: 1; }
 .ppt-badge {
   position: absolute; right: 46px; bottom: 34px;
-  font-size: 18px; letter-spacing: 3px;
-  color: rgba(255, 255, 255, 0.34);
+  font-size: 18px; letter-spacing: 0.18em;
+  color: rgba(251, 242, 228, 0.3);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 .mv-bar {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 6px;
-  background: rgba(255,255,255,0.14);
+  position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
+  background: rgba(251, 242, 228, 0.12);
   opacity: 0; transition: opacity 300ms;
 }
 #stage:hover .mv-bar { opacity: 1; }
-.mv-bar-in { height: 100%; width: 0%; background: linear-gradient(90deg, var(--pink), var(--gold)); }
+.mv-bar-in { height: 100%; width: 0%; background: var(--gold); }
 
-/* ---------- 音乐 ---------- */
+/* ---------- 音乐：一张金唱片 ---------- */
 .mu-wrap {
   position: absolute; inset: 0;
-  display: flex; align-items: center; justify-content: center; gap: 110px;
+  display: flex; align-items: center; justify-content: center; gap: 120px;
 }
 .mu-disc {
   width: 430px; height: 430px; border-radius: 50%;
-  background: conic-gradient(from 0deg, #2a1830, #4b2a52, #2a1830, #4b2a52, #2a1830);
+  /* 唱片沟槽：一圈圈细密的铜金色，比一块塑料圆盘更像「在放歌」 */
+  background:
+    repeating-radial-gradient(circle at 50% 50%, rgba(214, 173, 107, 0.30) 0 1px, transparent 1px 7px),
+    radial-gradient(circle at 42% 34%, #5a2b3d, #2a1420 62%, #1b0d15 100%);
+  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(214, 173, 107, 0.28);
   display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 30px 90px rgba(0,0,0,0.55), inset 0 0 0 2px rgba(255,255,255,0.06);
-  animation: spin 14s linear infinite;
+  animation: spin 16s linear infinite;
   animation-play-state: paused;
 }
 .mu-disc.spinning { animation-play-state: running; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .mu-disc-inner {
-  width: 118px; height: 118px; border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, var(--pink), var(--pink-deep) 70%);
-  box-shadow: 0 0 40px rgba(245,169,196,0.5);
+  width: 122px; height: 122px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 34%, var(--gold-2), var(--gold-ink) 72%);
+  box-shadow: 0 0 0 8px rgba(21, 11, 19, 0.9), inset 0 0 24px rgba(43, 23, 37, 0.4);
 }
 .mu-meta { width: 760px; }
-.mu-label { font-size: 20px; letter-spacing: 12px; color: var(--ink-soft); margin-bottom: 26px; }
+.mu-label { font-size: 20px; margin-bottom: 28px; }
 .mu-title {
-  font-size: 62px; font-weight: 700; line-height: 1.25; letter-spacing: 2px;
+  font-family: var(--font-display);
+  font-size: 62px; font-weight: 500; line-height: 1.3; letter-spacing: 0.04em;
   word-break: break-all;
 }
-.mu-bars { display: flex; align-items: flex-end; gap: 7px; height: 46px; margin: 42px 0 26px; }
+.mu-bars { display: flex; align-items: flex-end; gap: 7px; height: 46px; margin: 44px 0 26px; }
 .mu-bars i {
-  width: 7px; height: 12px; border-radius: 4px;
-  background: linear-gradient(var(--pink), var(--violet));
+  width: 6px; height: 12px; border-radius: 1px;
+  background: var(--gold);
   animation: eq 1.1s ease-in-out infinite;
-  opacity: 0.85;
+  opacity: 0.9;
 }
 .mu-bars i:nth-child(2) { animation-delay: .12s; }
 .mu-bars i:nth-child(3) { animation-delay: .26s; }
@@ -263,12 +354,14 @@ html, body {
 .mu-bars i:nth-child(5) { animation-delay: .34s; }
 .mu-bars i:nth-child(6) { animation-delay: .18s; }
 .mu-bars i:nth-child(7) { animation-delay: .3s; }
-@keyframes eq { 0%,100%{height:12px;} 50%{height:46px;} }
-.mu-progress { height: 8px; border-radius: 8px; background: rgba(255,255,255,0.12); overflow: hidden; }
-.mu-progress-in { height: 100%; width: 0%; background: linear-gradient(90deg, var(--pink), var(--gold)); transition: width 200ms linear; }
-.mu-time { margin-top: 18px; font-size: 22px; color: var(--ink-soft); font-variant-numeric: tabular-nums; letter-spacing: 2px; }
+@keyframes eq { 0%, 100% { height: 12px; } 50% { height: 46px; } }
+.mu-progress { height: 2px; background: rgba(251, 242, 228, 0.16); overflow: hidden; }
+.mu-progress-in { height: 100%; width: 0%; background: var(--gold); transition: width 200ms linear; }
+.mu-time { margin-top: 20px; font-size: 21px; color: var(--ink-soft); font-variant-numeric: tabular-nums; letter-spacing: 0.14em; }
 
-/* ---------- 抽奖 ---------- */
+/* ---------- 抽奖：一张一张抽出来的签 ----------
+   暗场里最认得出的东西是一张浅色的纸签。名字印在纸上，
+   和满屏的深紫拉开，后排也能一眼读到。 */
 .dw-wrap {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -276,109 +369,140 @@ html, body {
   padding: 90px 80px;
 }
 .dw-kicker {
-  font-size: 22px; letter-spacing: 16px; color: var(--ink-soft);
-  margin-bottom: 46px; text-indent: 16px;
-  display: flex; align-items: baseline; gap: 18px;
+  font-size: 21px;
+  margin-bottom: 48px;
+  display: flex; align-items: baseline; gap: 20px;
 }
-.dw-round { font-size: 26px; letter-spacing: 4px; color: var(--pink); text-indent: 0; }
+.dw-round {
+  font-family: var(--font-display);
+  font-size: 25px; letter-spacing: 0.1em; color: var(--rose); text-indent: 0;
+}
 .dw-cards {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
   gap: 26px; max-width: 1700px;
 }
 .dw-card {
+  position: relative;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 34px;
-  padding: 34px 44px 30px;
-  border-radius: 26px;
-  background: linear-gradient(160deg, rgba(245,169,196,0.16), rgba(150,120,230,0.13));
-  border: 1px solid rgba(245, 169, 196, 0.3);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255,255,255,0.08);
+  gap: 30px;
+  padding: 34px 46px 30px;
+  border-radius: 3px;
+  background: linear-gradient(168deg, var(--paper) 0%, var(--paper-2) 100%);
+  border: 1px solid rgba(214, 173, 107, 0.55);
+  box-shadow: 0 24px 60px rgba(4, 1, 3, 0.55);
   min-width: 260px;
 }
+/* 纸签上的双线：像请柬上压出来的一道边 */
+.dw-card::after {
+  content: '';
+  position: absolute; inset: 7px;
+  border: 1px solid rgba(138, 106, 51, 0.28);
+  pointer-events: none;
+}
 .dw-seat {
-  font-size: 30px; letter-spacing: 5px; line-height: 1.6;
-  color: var(--gold);
-  padding: 2px 18px; border-radius: 999px;
-  background: rgba(242, 216, 168, 0.12);
-  border: 1px solid rgba(242, 216, 168, 0.28);
+  font-size: 27px; letter-spacing: 0.16em; line-height: 1.5;
+  color: var(--gold-ink);
+  padding: 0 0 3px;
+  border-bottom: 1px solid rgba(138, 106, 51, 0.35);
 }
 .dw-nm {
-  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
-  font-size: 90px; font-weight: 700; letter-spacing: 4px;
-  background: linear-gradient(180deg, #ffffff 12%, #ffe3ee 52%, #f0c9a6 100%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
-  text-shadow: 0 0 46px rgba(245, 169, 196, 0.35);
-  line-height: 1.3;
+  font-family: var(--font-display);
+  font-size: 88px; font-weight: 600; letter-spacing: 0.06em;
+  color: var(--ink-on-paper);
+  line-height: 1.22;
   white-space: nowrap;
 }
-.dw-cards[data-n="1"] .dw-nm { font-size: 150px; letter-spacing: 8px; }
-.dw-cards[data-n="1"] .dw-seat { font-size: 36px; }
-.dw-cards[data-n="1"] .dw-card { padding: 46px 70px; min-width: 420px; }
-.dw-cards[data-n="2"] .dw-nm { font-size: 112px; }
+.dw-cards[data-n="1"] .dw-nm { font-size: 148px; letter-spacing: 0.08em; }
+.dw-cards[data-n="1"] .dw-seat { font-size: 34px; }
+.dw-cards[data-n="1"] .dw-card { padding: 48px 76px; min-width: 440px; }
+.dw-cards[data-n="2"] .dw-nm { font-size: 108px; }
 .dw-cards[data-n="3"] .dw-nm,
-.dw-cards[data-n="4"] .dw-nm { font-size: 78px; }
+.dw-cards[data-n="4"] .dw-nm { font-size: 76px; }
 .dw-cards[data-n="5"] .dw-nm,
-.dw-cards[data-n="6"] .dw-nm { font-size: 60px; }
+.dw-cards[data-n="6"] .dw-nm { font-size: 58px; }
 .dw-cards[data-n="5"] .dw-card,
-.dw-cards[data-n="6"] .dw-card { min-width: 220px; padding: 24px 30px; }
+.dw-cards[data-n="6"] .dw-card { min-width: 220px; padding: 26px 30px; }
 .dw-cards[data-n="7"] .dw-nm,
 .dw-cards[data-n="8"] .dw-nm,
 .dw-cards[data-n="9"] .dw-nm,
-.dw-cards[data-n="10"] .dw-nm { font-size: 46px; }
+.dw-cards[data-n="10"] .dw-nm { font-size: 44px; }
 .dw-cards[data-n="7"] .dw-card,
 .dw-cards[data-n="8"] .dw-card,
 .dw-cards[data-n="9"] .dw-card,
-.dw-cards[data-n="10"] .dw-card { min-width: 180px; padding: 18px 22px; border-radius: 20px; }
+.dw-cards[data-n="10"] .dw-card { min-width: 176px; padding: 20px 22px; }
 .dw-cards[data-n="7"] .dw-seat,
 .dw-cards[data-n="8"] .dw-seat,
 .dw-cards[data-n="9"] .dw-seat,
-.dw-cards[data-n="10"] .dw-seat { font-size: 20px; letter-spacing: 2px; }
+.dw-cards[data-n="10"] .dw-seat { font-size: 19px; letter-spacing: 0.1em; }
 .dw-card.rolling { animation: shake 0.1s linear infinite; }
-@keyframes shake { 0%{transform:translateX(-3px);} 50%{transform:translateX(3px);} 100%{transform:translateX(-3px);} }
-.dw-card.hit { animation: hit 700ms cubic-bezier(.2,1.4,.4,1); }
-@keyframes hit { 0%{transform:scale(.6);opacity:0;} 60%{transform:scale(1.1);} 100%{transform:scale(1);opacity:1;} }
-.dw-card.idle { opacity: 0.55; }
-.dw-sub { font-size: 30px; letter-spacing: 5px; color: var(--ink-soft); margin-top: 48px; }
+@keyframes shake { 0% { transform: translateX(-3px); } 50% { transform: translateX(3px); } 100% { transform: translateX(-3px); } }
+.dw-card.hit { animation: hit 720ms cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes hit { 0% { transform: scale(.62); opacity: 0; } 60% { transform: scale(1.06); } 100% { transform: scale(1); opacity: 1; } }
+.dw-card.idle { opacity: 0.5; }
+.dw-sub {
+  font-family: var(--font-display);
+  font-size: 30px; font-weight: 300; letter-spacing: 0.2em; text-indent: 0.2em;
+  color: var(--ink-soft); margin-top: 52px;
+}
 
 /* ---------- 投票 ---------- */
 .vt-wrap {
   position: absolute; inset: 0;
-  padding: 120px 140px;
+  padding: 120px 150px;
   display: flex; flex-direction: column; justify-content: center;
 }
-.vt-kicker { font-size: 20px; letter-spacing: 14px; color: var(--ink-soft); margin-bottom: 26px; }
-.vt-q { font-size: 66px; font-weight: 700; letter-spacing: 2px; margin-bottom: 66px; line-height: 1.28; }
+.vt-kicker { font-size: 21px; margin-bottom: 28px; }
+.vt-q {
+  font-family: var(--font-display);
+  font-size: 64px; font-weight: 500; letter-spacing: 0.03em;
+  margin-bottom: 62px; line-height: 1.34;
+  max-width: 1520px;
+}
 .vt-list { display: flex; flex-direction: column; gap: 30px; }
 .vt-row { position: relative; }
-.vt-row-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
-.vt-label { font-size: 42px; letter-spacing: 2px; }
-.vt-num { font-size: 34px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-.vt-track { height: 26px; border-radius: 13px; background: rgba(255,255,255,0.09); overflow: hidden; }
-.vt-fill {
-  height: 100%; width: 0; border-radius: 13px;
-  background: linear-gradient(90deg, var(--pink-deep), var(--pink) 55%, var(--gold));
-  transition: width 700ms cubic-bezier(.22,1,.36,1);
-  box-shadow: 0 0 26px rgba(245,169,196,0.45);
+.vt-row-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 13px; }
+.vt-label { font-family: var(--font-display); font-size: 40px; font-weight: 500; letter-spacing: 0.04em; }
+.vt-num {
+  font-size: 30px; color: var(--ink-soft);
+  font-variant-numeric: tabular-nums; letter-spacing: 0.06em;
 }
-.vt-total { margin-top: 52px; font-size: 24px; letter-spacing: 4px; color: var(--ink-soft); }
+.vt-track {
+  height: 18px;
+  background: rgba(251, 242, 228, 0.07);
+  border: 1px solid rgba(214, 173, 107, 0.18);
+  overflow: hidden;
+}
+.vt-fill {
+  position: relative;
+  height: 100%; width: 0;
+  background: linear-gradient(90deg, rgba(168, 71, 95, 0.85), var(--rose));
+  transition: width 700ms cubic-bezier(.22, 1, .36, 1);
+}
+/* 进度头上一道金线：票数涨的时候看得见它往前走 */
+.vt-fill::after {
+  content: '';
+  position: absolute; right: 0; top: 0; bottom: 0; width: 2px;
+  background: var(--gold-2);
+  box-shadow: 0 0 14px rgba(240, 214, 164, 0.8);
+}
+.vt-total { margin-top: 50px; font-size: 23px; letter-spacing: 0.16em; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 /* 怎么投，写在这儿。台下抬头就能看见发什么，得比票数总计更清楚 */
 .vt-how {
-  margin-top: 22px;
+  margin-top: 20px;
   min-height: 32px;
-  font-size: 27px; letter-spacing: 2px;
-  color: rgba(255, 226, 246, 0.86);
+  font-size: 26px; letter-spacing: 0.08em;
+  color: rgba(251, 242, 228, 0.82);
 }
 /* 计时投票：没设计时就不占位，免得标题底下空一块 */
 .vt-timer {
-  margin: -30px 0 36px;
-  font-size: 28px; letter-spacing: 4px;
+  margin: -28px 0 34px;
+  font-size: 27px; letter-spacing: 0.16em;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
   opacity: 0; transition: opacity 300ms ease;
 }
 .vt-timer.on { opacity: 1; }
-.vt-timer.warn { color: #ff8fa3; }
+.vt-timer.warn { color: var(--brick); }
 
 /* ---------- 竞猜 ----------
    一屏只讲一件事：题目，和谁答对了。
@@ -389,46 +513,51 @@ html, body {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center;
 }
-.qz-kicker { font-size: 20px; letter-spacing: 14px; color: var(--ink-soft); margin-bottom: 30px; text-indent: 14px; }
+.qz-kicker { font-size: 21px; margin-bottom: 32px; }
 .qz-q {
-  font-size: 66px; font-weight: 700; letter-spacing: 2px; line-height: 1.34;
+  font-family: var(--font-display);
+  font-size: 66px; font-weight: 500; letter-spacing: 0.03em; line-height: 1.38;
   max-width: 1560px;
-  background: linear-gradient(180deg, #ffffff 10%, #ffe3ee 58%, #f0c9a6 100%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
+  color: var(--ink);
 }
 .qz-state {
-  margin-top: 44px; min-height: 40px;
-  font-size: 28px; letter-spacing: 5px; color: var(--ink-soft);
+  margin-top: 46px; min-height: 40px;
+  font-size: 27px; letter-spacing: 0.14em; color: var(--ink-soft);
 }
-.qz-state.run { color: var(--gold); animation: qz-blink 1.8s ease-in-out infinite; }
-@keyframes qz-blink { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.qz-state.run { color: var(--gold); animation: qz-blink 2s ease-in-out infinite; }
+@keyframes qz-blink { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
 
 .qz-winner {
   display: none; flex-direction: column; align-items: center; gap: 14px;
-  margin-top: 30px;
+  margin-top: 32px;
 }
-.qz-winner.on { display: flex; animation: qz-pop 520ms cubic-bezier(.22,1,.36,1); }
+.qz-winner.on { display: flex; animation: qz-pop 560ms cubic-bezier(.22, 1, .36, 1); }
 @keyframes qz-pop {
-  from { opacity: 0; transform: translateY(26px) scale(0.94); }
+  from { opacity: 0; transform: translateY(26px); }
   to { opacity: 1; transform: none; }
 }
-.qz-win-seat { font-size: 58px; letter-spacing: 8px; color: var(--gold); line-height: 1.4; }
+.qz-win-seat {
+  font-size: 30px; letter-spacing: 0.24em; text-indent: 0.24em; color: var(--gold);
+  padding-bottom: 10px; border-bottom: 1px solid rgba(214, 173, 107, 0.35);
+}
 .qz-win-name {
-  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
-  font-size: 100px; font-weight: 700; letter-spacing: 3px; line-height: 1.2;
-  background: linear-gradient(180deg, #ffffff 12%, #ffe3ee 60%, #f0c9a6 100%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
+  font-family: var(--font-display);
+  font-size: 104px; font-weight: 600; letter-spacing: 0.04em; line-height: 1.2;
+  color: var(--ink);
   max-width: 1500px; word-break: break-word;
 }
 .qz-answer {
-  display: none; margin-top: 30px;
-  font-size: 32px; letter-spacing: 4px; color: var(--pink);
+  display: none; margin-top: 32px;
+  font-family: var(--font-display);
+  font-size: 34px; letter-spacing: 0.1em; color: var(--rose);
 }
 .qz-answer.on { display: block; }
-.qz-answer::before { content: "答案　"; color: var(--ink-soft); font-size: 24px; letter-spacing: 3px; }
-.qz-how { margin-top: 36px; min-height: 34px; font-size: 26px; letter-spacing: 3px; color: rgba(255, 226, 246, 0.86); }
+.qz-answer::before {
+  content: "答案";
+  font-family: var(--font-ui); font-size: 20px; letter-spacing: 0.34em;
+  color: var(--ink-soft); margin-right: 20px;
+}
+.qz-how { margin-top: 38px; min-height: 34px; font-size: 25px; letter-spacing: 0.06em; color: rgba(251, 242, 228, 0.8); }
 
 /* ---------- 线上分会场 ----------
    整屏交给 B 站那个播放页，我们自己只盖一层「正在接上」的提示 */
@@ -437,8 +566,9 @@ html, body {
 .lv-tip {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
-  font-size: 30px; letter-spacing: 3px; color: var(--ink-soft);
-  background: rgba(8, 4, 12, 0.94);
+  font-family: var(--font-display);
+  font-size: 30px; letter-spacing: 0.14em; color: var(--ink-soft);
+  background: rgba(10, 5, 9, 0.95);
   pointer-events: none; opacity: 0; transition: opacity 320ms ease;
 }
 .lv-tip.on { opacity: 1; }
@@ -449,22 +579,26 @@ body[data-scene="live"] .skin-layer { opacity: 0 !important; }
 .pin-box {
   position: absolute; right: 56px; bottom: 96px;
   z-index: 42; width: 540px;
-  display: flex; flex-direction: column; gap: 16px;
+  display: flex; flex-direction: column; gap: 14px;
   pointer-events: none;
   opacity: 0; transform: translateX(24px);
   transition: opacity 320ms ease, transform 320ms ease;
 }
 .pin-box.on { opacity: 1; transform: translateX(0); }
 .pin-card {
-  background: rgba(24, 10, 30, 0.66);
-  border-left: 5px solid var(--gold);
-  border-radius: 14px;
-  padding: 16px 22px;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(4px);
+  position: relative;
+  background: rgba(247, 236, 220, 0.95);
+  border-radius: 2px;
+  padding: 16px 24px 18px;
+  box-shadow: 0 12px 36px rgba(4, 1, 3, 0.5);
 }
-.pin-nm { display: block; font-size: 20px; color: var(--ink-soft); margin-bottom: 6px; }
-.pin-tx { font-size: 30px; line-height: 1.34; color: #fff; }
+.pin-card::before {
+  content: '';
+  position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--gold);
+}
+.pin-nm { display: block; font-size: 19px; color: var(--gold-ink); margin-bottom: 6px; letter-spacing: 0.06em; }
+.pin-tx { font-family: var(--font-display); font-size: 29px; line-height: 1.38; color: var(--ink-on-paper); }
 .pin-tx .dm-em { height: 1.1em; }
 
 /* ---------- 黑场 ---------- */
@@ -491,11 +625,11 @@ body.blackout .dm-layer { visibility: hidden !important; }
 
 /* 边框动效：只动这一层，不碰场景和弹幕 */
 .skin-layer.anim-breath img {
-  animation: skin-breath 7s ease-in-out infinite;
+  animation: skin-breath 8s ease-in-out infinite;
 }
 @keyframes skin-breath {
   0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.82; transform: scale(1.006); }
+  50% { opacity: 0.86; transform: scale(1.005); }
 }
 
 /* 飘花瓣：18 片小粉片，纯 CSS 跑，各自的速度和相位由 JS 塞进变量 */
@@ -505,8 +639,8 @@ body.blackout .dm-layer { visibility: hidden !important; }
   width: var(--sz, 14px);
   height: calc(var(--sz, 14px) * 0.72);
   border-radius: 62% 38% 58% 42%;
-  background: linear-gradient(160deg, #ffe3ee, #f0a3c2);
-  box-shadow: 0 0 12px rgba(255, 190, 215, 0.5);
+  background: linear-gradient(160deg, #fbe6ea, #d79aae);
+  box-shadow: 0 0 12px rgba(215, 154, 174, 0.45);
   animation: petal-fall var(--dur, 14s) linear var(--delay, 0s) infinite;
   will-change: transform;
 }
@@ -518,103 +652,138 @@ body.blackout .dm-layer { visibility: hidden !important; }
 /* ---------- 提示 ---------- */
 .conn-tip {
   position: absolute; left: 50%; top: 40px; transform: translateX(-50%);
-  z-index: 90; padding: 14px 30px; border-radius: 999px;
-  font-size: 20px; letter-spacing: 2px;
-  background: rgba(255, 96, 120, 0.9); color: #fff;
+  z-index: 90; padding: 14px 32px;
+  font-size: 20px; letter-spacing: 0.08em;
+  background: rgba(21, 11, 19, 0.94);
+  border: 1px solid rgba(212, 120, 122, 0.7);
+  color: #f3c9c9;
   opacity: 0; transition: opacity 300ms; pointer-events: none;
 }
 .conn-tip.on { opacity: 1; }
-.conn-tip.ok { background: rgba(96, 200, 130, 0.9); }
+.conn-tip.ok { border-color: rgba(143, 174, 134, 0.7); color: #cfe4c6; }
 
 /* ---------- 解锁层 ---------- */
 .unlock {
   position: absolute; inset: 0; z-index: 100;
-  background: rgba(8, 4, 14, 0.86);
+  background: rgba(12, 6, 11, 0.9);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer;
 }
 .unlock.hide { opacity: 0; pointer-events: none; transition: opacity 420ms; }
-.unlock-box { text-align: center; }
-.unlock-title { font-size: 54px; letter-spacing: 6px; margin-bottom: 20px; }
-.unlock-sub { font-size: 24px; letter-spacing: 3px; color: var(--ink-soft); }
+.unlock-box {
+  position: relative;
+  text-align: center;
+  padding: 56px 84px;
+  border: 1px solid rgba(214, 173, 107, 0.34);
+}
+.unlock-box::before {
+  content: '';
+  position: absolute; inset: 8px;
+  border: 1px solid rgba(214, 173, 107, 0.16);
+  pointer-events: none;
+}
+.unlock-title {
+  font-family: var(--font-display);
+  font-size: 54px; font-weight: 500; letter-spacing: 0.16em; text-indent: 0.16em;
+  margin-bottom: 22px;
+}
+.unlock-sub { font-size: 23px; letter-spacing: 0.1em; color: var(--ink-soft); }
 
-/* ---------- 中奖名单 ---------- */
+/* ---------- 中奖名单：一排纸签 ---------- */
 .bd-wrap {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 80px 90px; text-align: center;
 }
 .bd-kicker {
-  font-size: 22px; letter-spacing: 16px; color: var(--ink-soft);
-  margin-bottom: 14px; text-indent: 16px;
-  display: flex; align-items: baseline; gap: 18px;
+  font-size: 21px; margin-bottom: 16px;
+  display: flex; align-items: baseline; gap: 16px;
 }
-.bd-count { font-size: 24px; letter-spacing: 4px; color: var(--pink); text-indent: 0; }
+.bd-count {
+  font-family: var(--font-display);
+  font-size: 25px; letter-spacing: 0.08em; color: var(--rose); text-indent: 0;
+}
 .bd-title {
-  font-size: 86px; font-weight: 700; letter-spacing: 8px;
-  background: linear-gradient(180deg, #ffffff 10%, #ffe3ee 55%, #f0c9a6 100%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
-  line-height: 1.25; margin-bottom: 46px;
+  font-family: var(--font-display);
+  font-size: 84px; font-weight: 500; letter-spacing: 0.1em; text-indent: 0.1em;
+  line-height: 1.28; margin-bottom: 44px;
 }
 .bd-grid {
-  display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center;
-  gap: 22px; max-width: 1720px;
+  /* 列数由 screen.js 按这一屏的人数算好写进 --bd-cols：4 个一行 4 个，3 个一行 3 个，
+     不会出现最后一行孤零零一个。卡片按等分宽度走，名字长也不会把某一张撑歪 */
+  display: grid;
+  grid-template-columns: repeat(var(--bd-cols, 4), minmax(0, 1fr));
+  align-items: stretch; justify-items: stretch;
+  gap: 22px; max-width: 1720px; width: 100%;
+  transition: opacity 220ms ease;
 }
+/* 换屏时先淡掉再画下一屏：硬切在暗场里很扎眼 */
+.bd-grid.bd-swap { opacity: 0; }
 .bd-card {
   position: relative;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 10px;
-  min-width: 208px; padding: 34px 28px 22px;
-  border-radius: 22px;
-  background: linear-gradient(160deg, rgba(245,169,196,0.14), rgba(150,120,230,0.12));
-  border: 1px solid rgba(245, 169, 196, 0.26);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.32);
+  padding: 32px 26px 22px;
+  border-radius: 3px;
+  background: linear-gradient(168deg, var(--paper) 0%, var(--paper-2) 100%);
+  border: 1px solid rgba(214, 173, 107, 0.5);
+  box-shadow: 0 16px 40px rgba(4, 1, 3, 0.45);
 }
 .bd-round {
-  font-size: 15px; letter-spacing: 1px; color: rgba(242, 216, 168, 0.62);
-  margin-top: 2px;
+  font-size: 14px; letter-spacing: 0.14em; color: var(--gold-ink);
+  opacity: 0.8; margin-top: 2px;
 }
-.bd-seat { font-size: 24px; letter-spacing: 3px; color: var(--gold); line-height: 1.5; }
+.bd-seat { font-size: 22px; letter-spacing: 0.14em; color: var(--gold-ink); line-height: 1.5; }
 .bd-name {
-  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
-  font-size: 46px; font-weight: 700; letter-spacing: 2px;
-  background: linear-gradient(180deg, #ffffff 12%, #ffe3ee 60%, #f0c9a6 100%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
-  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 44px; font-weight: 600; letter-spacing: 0.04em;
+  color: var(--ink-on-paper);
+  /* 名字必须读得全。默认一行、放不下就交给 JS 收字号；
+     收到下限还放不下（二十个字这种）就折成两行，绝不靠省略号糊过去 */
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  line-height: 1.2;
 }
-.bd-grid[data-n="1"] .bd-name { font-size: 110px; }
-.bd-grid[data-n="1"] .bd-card { min-width: 380px; padding: 40px 60px; }
-.bd-grid[data-n="2"] .bd-name { font-size: 84px; }
+/* 两行的形态：字号收到下限还放不下时才挂上 */
+.bd-name.wrap {
+  white-space: normal;
+  overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  line-height: 1.22;
+  word-break: break-word;
+}
+.bd-grid[data-n="1"] .bd-name { font-size: 106px; }
+.bd-grid[data-n="1"] .bd-card { padding: 40px 64px; }
+.bd-grid[data-n="2"] .bd-name { font-size: 82px; }
 .bd-grid[data-n="3"] .bd-name,
-.bd-grid[data-n="4"] .bd-name { font-size: 64px; }
+.bd-grid[data-n="4"] .bd-name { font-size: 62px; }
 .bd-grid[data-n="5"] .bd-name,
 .bd-grid[data-n="6"] .bd-name { font-size: 52px; }
 .bd-grid[data-n="7"] .bd-name,
-.bd-grid[data-n="8"] .bd-name,
-.bd-grid[data-n="9"] .bd-name,
-.bd-grid[data-n="10"] .bd-name { font-size: 40px; }
+.bd-grid[data-n="8"] .bd-name { font-size: 44px; }
+/* 9 个以上是三行：一屏最多 12 个（4 列 × 3 行），再多就分屏。
+   三行时卡片压扁一点，字号还能留住 36px——这是大屏后排的及格线 */
+.bd-grid[data-n="9"] .bd-card,
+.bd-grid[data-n="10"] .bd-card,
 .bd-grid[data-n="11"] .bd-card,
-.bd-grid[data-n="12"] .bd-card,
-.bd-grid[data-n="13"] .bd-card,
-.bd-grid[data-n="14"] .bd-card,
-.bd-grid[data-n="15"] .bd-card,
-.bd-grid[data-n="16"] .bd-card { min-width: 176px; padding: 18px 20px 16px; gap: 6px; }
+.bd-grid[data-n="12"] .bd-card { padding: 20px 22px 15px; gap: 7px; }
+.bd-grid[data-n="9"] .bd-name,
+.bd-grid[data-n="10"] .bd-name,
 .bd-grid[data-n="11"] .bd-name,
-.bd-grid[data-n="12"] .bd-name,
-.bd-grid[data-n="13"] .bd-name,
-.bd-grid[data-n="14"] .bd-name,
-.bd-grid[data-n="15"] .bd-name,
-.bd-grid[data-n="16"] .bd-name { font-size: 34px; }
+.bd-grid[data-n="12"] .bd-name { font-size: 36px; }
+.bd-grid[data-n="9"] .bd-seat,
+.bd-grid[data-n="10"] .bd-seat,
 .bd-grid[data-n="11"] .bd-seat,
-.bd-grid[data-n="12"] .bd-seat,
-.bd-grid[data-n="13"] .bd-seat,
-.bd-grid[data-n="14"] .bd-seat,
-.bd-grid[data-n="15"] .bd-seat,
-.bd-grid[data-n="16"] .bd-seat { font-size: 18px; }
-.bd-empty { font-size: 34px; letter-spacing: 4px; color: var(--ink-soft); }
-.bd-sub { font-size: 28px; letter-spacing: 5px; color: var(--ink-soft); margin-top: 42px; }
+.bd-grid[data-n="12"] .bd-seat { font-size: 19px; }
+.bd-grid[data-n="9"] .bd-round,
+.bd-grid[data-n="10"] .bd-round,
+.bd-grid[data-n="11"] .bd-round,
+.bd-grid[data-n="12"] .bd-round { font-size: 13px; }
+.bd-empty { font-family: var(--font-display); font-size: 34px; letter-spacing: 0.14em; color: var(--ink-soft); }
+.bd-sub { font-family: var(--font-display); font-size: 27px; letter-spacing: 0.16em; color: var(--ink-soft); margin-top: 44px; }
 
 /* ---------- 搭配赛 ----------
    依次展示 → 瀑布墙 → 投票 → 得分墙。
@@ -622,8 +791,8 @@ body.blackout .dm-layer { visibility: hidden !important; }
 .mt-wrap { position: absolute; inset: 0; }
 .mt-kicker {
   position: absolute; top: 52px; left: 0; right: 0;
-  text-align: center; font-size: 20px; letter-spacing: 0.36em;
-  color: var(--ink-soft); opacity: 0.8;
+  text-align: center; font-size: 20px;
+  color: var(--ink-soft);
 }
 
 /* 换作品中间那 1 秒的编号卡 */
@@ -637,24 +806,25 @@ body.blackout .dm-layer { visibility: hidden !important; }
   opacity: 1; visibility: visible; transition: opacity 160ms ease, visibility 0s;
   /* 编号卡亮起时舞台已经收掉了（旧图不在底下露着），
      这一层底色只是把背景压深，让大号编号更清楚，不跟上一张图混在一起 */
-  background: rgba(12, 4, 16, 0.66);
-  -webkit-backdrop-filter: blur(7px);
-  backdrop-filter: blur(7px);
+  background: rgba(12, 5, 10, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 .mt-nocard span {
-  font-size: 240px; font-weight: 800; line-height: 1;
-  color: #fff; font-variant-numeric: tabular-nums; letter-spacing: 0.04em;
+  font-family: var(--font-display);
+  font-size: 230px; font-weight: 600; line-height: 1;
+  color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: 0.04em;
   /* 多重阴影当描边用，比 text-stroke 稳，各浏览器都一样粗 */
   text-shadow:
-    -5px -5px 0 #1a0b1e, 5px -5px 0 #1a0b1e, -5px 5px 0 #1a0b1e, 5px 5px 0 #1a0b1e,
-    0 0 70px rgba(245, 169, 196, 0.7);
+    -4px -4px 0 #1a0b1e, 4px -4px 0 #1a0b1e, -4px 4px 0 #1a0b1e, 4px 4px 0 #1a0b1e,
+    0 0 80px rgba(214, 173, 107, 0.55);
 }
 /* 弹跳挂在 .on 上：每次换作品先把 class 摘掉再挂回去，动画才会从头播，
    挂在 span 上就只有开场第一次会动 */
 .mt-nocard.on span { animation: mtNoPop 720ms cubic-bezier(0.2, 0.9, 0.24, 1) both; }
 @keyframes mtNoPop {
-  0% { transform: scale(0.86); opacity: 0.2; }
-  55% { transform: scale(1.03); opacity: 1; }
+  0% { transform: scale(0.9); opacity: 0.2; }
+  55% { transform: scale(1.02); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
 
@@ -693,7 +863,7 @@ body.blackout .dm-layer { visibility: hidden !important; }
 .mt-stage[data-anim="blinds"] .mt-blinds { display: block; }
 .mt-blinds i {
   position: absolute; left: 0; right: 0;
-  background: #0b0510;
+  background: #0d0510;
   transform-origin: top center;
 }
 .mt-stage.on[data-anim="blinds"] .mt-blinds i {
@@ -706,13 +876,15 @@ body.blackout .dm-layer { visibility: hidden !important; }
 /* 编号牌：视频播起来也压在上面，描边保证任何画面都看得清 */
 .mt-badge {
   position: absolute; left: 92px; top: 92px; z-index: 7;
-  padding: 4px 20px 6px;
-  font-size: 54px; font-weight: 800; line-height: 1.1;
+  padding: 2px 18px 6px;
+  font-family: var(--font-display);
+  font-size: 52px; font-weight: 600; line-height: 1.14;
   font-variant-numeric: tabular-nums; letter-spacing: 0.06em;
-  color: #fff; border-radius: 16px;
-  background: rgba(18, 8, 22, 0.34);
+  color: var(--ink);
+  border-left: 3px solid var(--gold);
+  background: rgba(12, 5, 10, 0.42);
   text-shadow:
-    -3px -3px 0 #1a0b1e, 3px -3px 0 #1a0b1e, -3px 3px 0 #1a0b1e, 3px 3px 0 #1a0b1e,
+    -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e,
     0 0 26px rgba(0, 0, 0, 0.9);
 }
 .mt-cap {
@@ -720,7 +892,8 @@ body.blackout .dm-layer { visibility: hidden !important; }
      （真素材的文件名又长，002-2024_10_08_12_31_00_8156792 这种），
      起点往外挪开，太长的名字省略号收尾，别顶到右边框 */
   position: absolute; left: 168px; right: 168px; bottom: 96px; z-index: 7;
-  font-size: 36px; letter-spacing: 0.04em; color: #fff;
+  font-family: var(--font-display);
+  font-size: 35px; letter-spacing: 0.06em; color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-shadow: -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e,
     0 0 30px rgba(0, 0, 0, 0.9);
@@ -753,82 +926,84 @@ body.blackout .dm-layer { visibility: hidden !important; }
 
 .mt-card {
   position: relative;
-  border-radius: 16px; overflow: hidden;
-  background: rgba(30, 16, 34, 0.72);
-  border: 1px solid rgba(245, 169, 196, 0.22);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+  border-radius: 2px; overflow: hidden;
+  background: rgba(28, 14, 25, 0.86);
+  border: 1px solid rgba(214, 173, 107, 0.26);
+  box-shadow: 0 12px 34px rgba(4, 1, 3, 0.45);
 }
 .mt-card-no {
-  position: absolute; left: 12px; top: 10px; z-index: 2;
-  padding: 2px 10px; border-radius: 9px;
-  font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums;
-  color: #fff; background: rgba(18, 8, 22, 0.52);
-  text-shadow: -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
+  position: absolute; left: 0; top: 0; z-index: 2;
+  padding: 4px 12px 5px;
+  font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--ink-on-paper);
+  background: var(--gold);
 }
 .mt-card-pic {
-  width: 100%; height: 188px;
+  /* 高度跟着列宽走：真素材是 16:9，卡片被拉宽时如果高度钉死 188px，
+     照片会被裁成一条横带（只看得见中间一溜）。用比例定高，几列都对 */
+  width: 100%; aspect-ratio: 16 / 10;
   background-size: cover; background-position: center;
-  background-color: #241327;
+  background-color: #2b1725;
 }
 .mt-card-pic.blank {
   display: flex; align-items: center; justify-content: center;
-  background-image: repeating-linear-gradient(45deg, rgba(245,169,196,.08) 0 12px, transparent 12px 24px);
+  background-image: repeating-linear-gradient(45deg, rgba(214, 173, 107, 0.1) 0 10px, transparent 10px 20px);
 }
 .mt-card-name {
   /* 名字最多两行。真素材里有「魔镜啊魔镜，谁是世界上最美的女人」这种长名，
      一行加省略号只剩六七个字，看着像没写完；两行能读全，卡片矮一点也不碍事。
      右边 78px 给票数角标、下边 34px 给角标高度，别让票压住最后一行 */
-  padding: 10px 78px 34px 14px;
-  font-size: 22px; line-height: 1.3; color: var(--ink-soft);
+  padding: 11px 78px 34px 14px;
+  font-family: var(--font-display);
+  font-size: 21px; line-height: 1.38; color: var(--ink-soft);
   /* 一律按两行的高度占位：名字有长有短，不占够的话同一条墙上的卡片高矮不齐 */
-  min-height: 56px;
+  min-height: 58px;
   word-break: break-all;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden;
 }
 .mt-card-vote {
-  position: absolute; right: 10px; bottom: 10px; z-index: 2;
-  padding: 2px 12px; border-radius: 10px;
-  font-size: 20px; color: var(--ink-soft);
-  background: rgba(18, 8, 22, 0.72);
+  position: absolute; right: 0; bottom: 0; z-index: 2;
+  padding: 3px 10px 4px;
+  font-size: 18px; color: var(--ink-soft);
+  background: rgba(12, 5, 10, 0.8);
 }
-.mt-card-vote b { font-size: 30px; color: var(--pink); font-variant-numeric: tabular-nums; }
-.mt-card.score.up { border-color: rgba(242, 216, 168, 0.8); box-shadow: 0 0 34px rgba(242, 216, 168, 0.34); }
-.mt-card.score.up .mt-card-no { background: rgba(242, 216, 168, 0.92); color: #2a1220; text-shadow: none; }
+.mt-card-vote b { font-size: 29px; color: var(--gold-2); font-variant-numeric: tabular-nums; }
+.mt-card.score.up { border-color: rgba(214, 173, 107, 0.85); box-shadow: 0 0 32px rgba(214, 173, 107, 0.28); }
+.mt-card.score.up .mt-card-no { background: var(--gold-2); color: #2b1725; }
 /* 没晋级的整张压暗：一百张铺一屏，谁进下一轮得一眼看出来 */
-.mt-card.score.out { opacity: 0.42; filter: saturate(0.5); }
+.mt-card.score.out { opacity: 0.4; filter: saturate(0.45); }
 .mt-card.score.out .mt-card-vote b { color: var(--ink-soft); }
 
 /* 投票条 */
 .mt-vote {
   position: absolute; left: 0; right: 0; bottom: 54px; z-index: 6;
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
   opacity: 0; visibility: hidden;
   transition: opacity 300ms ease, visibility 0s linear 300ms;
 }
 .mt-vote.on { opacity: 1; visibility: visible; transition: opacity 300ms ease, visibility 0s; }
 .mt-vote-t {
-  font-size: 42px; font-weight: 700; letter-spacing: 0.1em; color: var(--pink);
-  text-shadow: 0 0 34px rgba(245, 169, 196, 0.55), -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
+  font-family: var(--font-display);
+  font-size: 40px; font-weight: 600; letter-spacing: 0.1em; color: var(--ink);
+  text-shadow: 0 0 34px rgba(12, 5, 10, 0.9), -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
 }
-.mt-vote-how { font-size: 22px; letter-spacing: 0.06em; color: var(--ink-soft); }
+.mt-vote-how { font-size: 21px; letter-spacing: 0.06em; color: var(--ink-soft); }
 
 /* 颁奖画面：冠军 / 前三甲单独一屏。
-   得分墙是一百张卡片在滚，颁奖得安静下来：压黑底、只留三个人、金光照着冠军 */
+   得分墙是一百张卡片在滚，颁奖得安静下来：压黑底、只留三个人、一束光照着冠军 */
 .mt-award {
   position: absolute; inset: 0; z-index: 9;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 18px; padding: 84px 80px 72px;
   opacity: 0; visibility: hidden;
   background:
-    radial-gradient(58% 52% at 50% 44%, rgba(245, 169, 196, 0.16), transparent 72%),
-    radial-gradient(52% 38% at 50% 104%, rgba(255, 208, 130, 0.14), transparent 72%),
-    rgba(9, 4, 13, 0.94);
+    radial-gradient(52% 46% at 50% 40%, rgba(214, 173, 107, 0.16), transparent 70%),
+    rgba(10, 5, 9, 0.96);
 }
 .mt-award.on { opacity: 1; visibility: visible; transition: opacity 260ms ease; }
 .mt-award-kicker {
-  font-size: 22px; letter-spacing: 0.44em; color: #f3c76a; opacity: 0.92;
-  text-shadow: 0 0 26px rgba(243, 199, 106, 0.45);
+  font-size: 22px; color: var(--gold);
 }
 .mt-award-row { display: flex; align-items: flex-end; justify-content: center; gap: 40px; }
 .mt-am-card {
@@ -844,66 +1019,71 @@ body.blackout .dm-layer { visibility: hidden !important; }
 @keyframes mtAmIn { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
 
 .mt-am-pic {
-  height: 372px; border-radius: 18px;
-  background-color: rgba(30, 16, 34, 0.8);
+  height: 372px;
+  background-color: rgba(28, 14, 25, 0.85);
   background-size: cover; background-position: center top;
-  border: 2px solid rgba(245, 169, 196, 0.22);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(214, 173, 107, 0.24);
+  box-shadow: 0 18px 44px rgba(4, 1, 3, 0.55);
 }
 .mt-am-pic.blank {
   background-image:
-    linear-gradient(135deg, rgba(245, 169, 196, 0.16), rgba(140, 110, 200, 0.16)),
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.05) 0 10px, transparent 10px 20px);
+    linear-gradient(135deg, rgba(214, 173, 107, 0.14), rgba(207, 138, 159, 0.14)),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.04) 0 10px, transparent 10px 20px);
 }
 /* 领奖台高度：冠军最高、居中、更宽，二三名矮一截（对齐是 flex-end，脚下齐平） */
 .mt-am-card.r1 { width: 420px; }
-.mt-am-card.r1 .mt-am-pic { height: 520px; border-color: rgba(243, 199, 106, 0.66); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 52px rgba(243, 199, 106, 0.3); }
-.mt-am-card.r2 .mt-am-pic { border-color: rgba(207, 214, 226, 0.5); }
-.mt-am-card.r3 .mt-am-pic { border-color: rgba(217, 154, 108, 0.5); }
+.mt-am-card.r1 .mt-am-pic { height: 520px; border-color: rgba(240, 214, 164, 0.7); box-shadow: 0 20px 60px rgba(4, 1, 3, 0.6), 0 0 52px rgba(214, 173, 107, 0.26); }
+.mt-am-card.r2 .mt-am-pic { border-color: rgba(206, 212, 220, 0.4); }
+.mt-am-card.r3 .mt-am-pic { border-color: rgba(200, 148, 108, 0.42); }
 
 .mt-am-rank {
-  position: absolute; left: 14px; top: 14px; z-index: 2;
-  width: 54px; height: 54px; border-radius: 50%;
+  position: absolute; left: 12px; top: 12px; z-index: 2;
+  width: 46px; height: 46px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 30px; font-weight: 800; color: #1a0b1e;
-  background: #cfd6e2; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-display);
+  font-size: 27px; font-weight: 600; color: #1d1018;
+  background: #ccd2dc;
 }
-.mt-am-card.r1 .mt-am-rank { background: #f3c76a; width: 64px; height: 64px; font-size: 36px; }
-.mt-am-card.r3 .mt-am-rank { background: #d99a6c; }
+.mt-am-card.r1 .mt-am-rank { background: var(--gold-2); width: 56px; height: 56px; font-size: 33px; }
+.mt-am-card.r3 .mt-am-rank { background: #c8946c; }
 
 .mt-am-no {
-  font-size: 38px; font-weight: 800; letter-spacing: 0.06em;
-  color: #fff; font-variant-numeric: tabular-nums;
+  font-family: var(--font-display);
+  font-size: 36px; font-weight: 600; letter-spacing: 0.06em;
+  color: var(--ink); font-variant-numeric: tabular-nums;
   text-shadow: -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
 }
 /* 冠军的图片更大、名字用金色，但字号跟二三名一样大：
    字大一号会把文字块撑高，flex-end 对齐时图片底边就错开了，领奖台看着是歪的 */
-.mt-am-card.r1 .mt-am-no { font-size: 38px; color: #f3c76a; }
+.mt-am-card.r1 .mt-am-no { font-size: 36px; color: var(--gold-2); }
 .mt-am-name {
-  font-size: 30px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--font-display);
+  font-size: 29px; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-shadow: -2px -2px 0 #1a0b1e, 2px -2px 0 #1a0b1e, -2px 2px 0 #1a0b1e, 2px 2px 0 #1a0b1e;
 }
-.mt-am-card.r1 .mt-am-name { font-size: 30px; }
-.mt-am-vote { font-size: 22px; color: var(--ink-soft); }
-.mt-am-vote b { font-size: 32px; color: var(--pink); font-variant-numeric: tabular-nums; }
-.mt-am-card.r1 .mt-am-vote b { font-size: 32px; color: #f3c76a; }
-.mt-award-sub { font-size: 26px; letter-spacing: 0.08em; color: var(--ink-soft); }
+.mt-am-card.r1 .mt-am-name { font-size: 29px; }
+.mt-am-vote { font-size: 21px; color: var(--ink-soft); }
+.mt-am-vote b { font-size: 31px; color: var(--rose); font-variant-numeric: tabular-nums; }
+.mt-am-card.r1 .mt-am-vote b { font-size: 31px; color: var(--gold-2); }
+.mt-award-sub { font-family: var(--font-display); font-size: 26px; letter-spacing: 0.1em; color: var(--ink-soft); }
 
 /* 还没开始 */
 .mt-empty {
   position: absolute; inset: 0; z-index: 3;
   display: flex; align-items: center; justify-content: center;
-  font-size: 34px; letter-spacing: 0.2em; color: var(--ink-soft);
+  font-family: var(--font-display);
+  font-size: 34px; letter-spacing: 0.18em; color: var(--ink-soft);
   opacity: 0; visibility: hidden; transition: opacity 300ms ease;
 }
 .mt-empty.on { opacity: 1; visibility: visible; }
 
 /* 得分墙右上角的名次：滚起来也知道谁排第几 */
 .mt-card-rank {
-  position: absolute; right: 10px; top: 8px; z-index: 2;
-  padding: 2px 10px; border-radius: 9px;
-  font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums;
-  color: rgba(253, 246, 249, 0.9);
-  background: rgba(18, 8, 22, 0.6);
+  position: absolute; right: 0; top: 0; z-index: 2;
+  padding: 3px 10px 4px;
+  font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: rgba(12, 5, 10, 0.78);
 }
-.mt-card.score.up .mt-card-rank { color: #2a1220; background: rgba(242, 216, 168, 0.92); }
+.mt-card.score.up .mt-card-rank { color: #2b1725; background: var(--gold-2); }

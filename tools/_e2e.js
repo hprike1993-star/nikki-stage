@@ -198,10 +198,10 @@ function skipIt(name, why) {
     const total = r.j && r.j.match ? r.j.match.total : 0;
     ok('打开素材夹 ' + pool.name + '（' + total + ' 个作品）', r.j && r.j.ok && total >= 3, JSON.stringify(r.j && r.j.error));
 
-    r = await cmd('match', { action: 'config', rounds: [3, 1], hold: 2, perVote: 2, anim: 'lr' });
+    r = await cmd('match', { action: 'config', rounds: [3, 1], hold: 2, perVote: 2, anim: 'blinds' });
     ok('赛程设成 ' + (r.j && r.j.match ? r.j.match.rounds.join('→') : ''),
       r.j && r.j.ok && r.j.match.rounds.length === 2, JSON.stringify(r.j));
-    ok('每人票数 2、切换方向 lr', r.j && r.j.match.perVote === 2 && r.j.match.anim === 'lr', JSON.stringify(r.j && r.j.match));
+    ok('每人票数 2、切换方向百叶窗', r.j && r.j.match.perVote === 2 && r.j.match.anim === 'blinds', JSON.stringify(r.j && r.j.match));
 
     r = await cmd('match', { action: 'prep' });
     const works = (r.j && r.j.match && r.j.match.works) || [];
@@ -225,22 +225,31 @@ function skipIt(name, why) {
     r = await cmd('match', { action: 'vote_open', secs: 0 });
     ok('开票（每人 2 票）', r.j && r.j.ok && r.j.match.phase === 'voting', JSON.stringify(r.j && r.j.error));
 
+    // 票要用「这场里真实存在的编号」投：素材文件名自带 001-xxx 时编号是 1、2、3，
+    // 但真素材常见 067-贝壳收音机 这种，编号就是 67。写死 001 会全部算无效票，
+    // 后面几项跟着一起挂，看着像功能坏了，其实是脚本和数据对不上
+    const voteNos = nos.slice(0, 3);
+    const pad = (n) => String(n).padStart(3, '0');
     // 正常观众：两个编号正好用满配额，第三个要算超票
-    await req('POST', '/api/wall/send', { text: '001', name: '观众甲' });
-    await req('POST', '/api/wall/send', { text: '002', name: '观众甲' });
-    await req('POST', '/api/wall/send', { text: '003', name: '观众甲' });
+    await req('POST', '/api/wall/send', { text: pad(voteNos[0]), name: '观众甲' });
+    await req('POST', '/api/wall/send', { text: pad(voteNos[1]), name: '观众甲' });
+    await req('POST', '/api/wall/send', { text: pad(voteNos[2]), name: '观众甲' });
     s = await state();
     ok('同一观众第三票被配额挡下', s.match.vote.dm.over >= 1, JSON.stringify(s.match.vote.dm));
 
+    // 第三件作品得有人真投到票：0 票不晋级（v0.2.7 起的规矩），
+    // 只靠上面那两票，晋级的只会是 2 个，后面「晋级前 3」就对不上了
+    await req('POST', '/api/wall/send', { text: pad(voteNos[2]), name: '观众乙' });
+
     // 作弊弹幕：控制台那条不设上限，同一个号连投三次都得算
-    for (let i = 0; i < 3; i++) await req('POST', '/api/wall/send', { text: '001', name: '作弊', cheat: true });
+    for (let i = 0; i < 3; i++) await req('POST', '/api/wall/send', { text: pad(voteNos[0]), name: '作弊', cheat: true });
     s = await state();
-    const w1 = (s.match.works || []).find((w) => w.no === 1);
-    ok('作弊票不受配额限制（001 拿到 4 票）', w1 && w1.votes === 4, w1 && String(w1.votes));
+    const w1 = (s.match.works || []).find((w) => w.no === voteNos[0]);
+    ok('作弊票不受配额限制（' + pad(voteNos[0]) + ' 拿到 4 票）', w1 && w1.votes === 4, w1 && String(w1.votes));
 
     r = await cmd('match', { action: 'vote_close' });
     const top = (r.j && r.j.match && r.j.match.result) || [];
-    ok('统计后按票数降序', top.length > 0 && top[0].no === 1 && top.every((x, i) => i === 0 || top[i - 1].votes >= x.votes),
+    ok('统计后按票数降序', top.length > 0 && top[0].no === voteNos[0] && top.every((x, i) => i === 0 || top[i - 1].votes >= x.votes),
       top.slice(0, 3).map((x) => x.no + ':' + x.votes).join(' '));
     ok('晋级标记按赛程取前 3', top.filter((x) => x.next).length === 3, String(top.filter((x) => x.next).length));
 

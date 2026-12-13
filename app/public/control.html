@@ -24,32 +24,44 @@
   </div>
 </header>
 
-<!-- 常驻节目条：不管在哪一页，都能直接推进环节 -->
+<!-- 常驻节目条：不管在哪一页，都能直接推进环节。
+     这是整个控制台最该被一眼看见的东西——现场出问题永远是「现在演到哪了」。 -->
 <div class="pg-bar">
-  <button class="ghost" id="pgPrev" title="退回上一项">◀ 上一项</button>
-  <div class="pg-bar-mid">
-    <div class="pg-bar-title" id="pgTitle">还没开始</div>
-    <div class="pg-bar-note" id="pgNote">按「下一项」往下走，全程人工切换</div>
+  <div class="pg-cue">
+    <span class="pg-cue-no" id="pgIdx">0 / 0</span>
+    <div class="pg-cue-body">
+      <div class="pg-cue-lbl">现在演到</div>
+      <div class="pg-bar-title" id="pgTitle">还没开始</div>
+      <div class="pg-bar-note" id="pgNote">按「下一项」往下走，全程人工切换</div>
+    </div>
   </div>
-  <span class="chip" id="pgIdx">0 / 0</span>
-  <button class="primary" id="pgNext" title="进入下一项">下一项 ▶</button>
+  <button class="ghost pg-step" id="pgPrev" title="退回上一项">◀ 上一项</button>
+  <button class="primary pg-step" id="pgNext" title="进入下一项">下一项 ▶</button>
 </div>
 
 <nav class="side" id="sideNav">
+  <div class="nav-grp">控场</div>
   <a class="nav-i on" data-page="overview"><span>总览</span></a>
   <a class="nav-i" data-page="program"><span>节目单</span></a>
+
+  <div class="nav-grp">互动</div>
   <a class="nav-i" data-page="danmaku"><span>弹幕</span></a>
   <a class="nav-i" data-page="draw"><span>抽奖</span></a>
   <a class="nav-i" data-page="vote"><span>投票</span></a>
   <a class="nav-i" data-page="quiz"><span>竞猜</span></a>
   <a class="nav-i" data-page="match"><span>搭配赛</span></a>
+
+  <div class="nav-grp">素材</div>
   <a class="nav-i" data-page="image"><span>图片</span></a>
   <a class="nav-i" data-page="mv"><span>影像</span></a>
   <a class="nav-i" data-page="music"><span>音乐</span></a>
   <a class="nav-i" data-page="ppt"><span>PPT</span></a>
+
+  <div class="nav-grp">设置</div>
   <a class="nav-i" data-page="roster"><span>名单</span></a>
   <a class="nav-i" data-page="skin"><span>外观</span></a>
   <a class="nav-i" data-page="help"><span>说明</span></a>
+
   <div class="nav-foot">
     <button class="ghost small" id="btnBlack">黑场</button>
     <button class="ghost small" id="btnRefresh">重扫媒体</button>
@@ -364,11 +376,12 @@
         <label class="switch"><input type="checkbox" id="fairOn" /> 开启公证模式</label>
         <button class="ghost" id="fairRules">公示规则</button>
         <button class="ghost" id="fairRoster">公示名单</button>
-        <button class="primary" id="fairDraw">公证开奖</button>
+        <button class="ghost" id="fairShowResult">展示本轮结果</button>
         <button class="ghost" id="fairImg">导出公证图</button>
       </div>
       <div class="hint" id="fairHint">开启后「开始抽奖」改走公证流程：先公示规则和名单，再取 drand 公共随机信标里已经签名完成的那一轮当随机参数，结果和参数一起印在导出图上，任何人都能复算。</div>
       <div class="hint" id="fairState"></div>
+      <div class="hint warn">开奖只在上面那个「开始抽奖」按钮上点。这里只负责把已经抽出来的结果放回大屏，不会再抽一次。</div>
     </div>
 
     <div class="card">
@@ -382,8 +395,20 @@
     </div>
 
     <div class="card">
-      <div class="card-h">开奖记录 <span class="hint">一行一轮，包含座号</span></div>
-      <div class="feed tall" id="drawFeed"></div>
+      <div class="card-h">开奖记录 <span class="hint" id="drawFeedMeta">一行一轮，包含座号；人多了这块能滚</span></div>
+      <div class="row gap">
+        <span class="lbl">回看</span>
+        <select class="q-sel" id="drawPickRound" style="flex:0 0 auto;min-width:180px">
+          <option value="">选一轮放回大屏…</option>
+        </select>
+        <button class="ghost" id="drawPickShow">放到大屏</button>
+        <button class="ghost" id="drawPickClear">回到最新一轮</button>
+        <span class="grow"></span>
+        <button class="ghost small" id="drawFeedTop">↑ 最早</button>
+        <button class="ghost small" id="drawFeedEnd">最新 ↓</button>
+      </div>
+      <div class="feed tall draw-feed" id="drawFeed"></div>
+      <div class="hint" id="drawSaveMeta"></div>
     </div>
   </section>
 
@@ -796,7 +821,7 @@
   <section class="page" data-page="help">
     <div class="card">
       <div class="card-h">关于 NikkiStage</div>
-      <p class="gd">NikkiStage（暖暖生贺大屏总控）作者：<b>hprike</b>。首个正式版 v0.2.0 发布于 2026-12-08，之前的 v0.x 都是内测版。</p>
+      <p class="gd">NikkiStage（暖暖生贺大屏总控）作者：<b>hprike</b>。首个正式版 v0.2.0 发布于 2026-12-08。</p>
       <p class="gd" id="aboutRepo"></p>
     </div>
     <div class="card">

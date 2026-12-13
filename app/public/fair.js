@@ -79,19 +79,19 @@
     elFair.classList.remove('dwf-off');
 
     if (phase === 'rules') {
-      elKicker.textContent = 'NOTARIZED DRAW · 公证抽奖';
+      elKicker.textContent = '公证抽奖';
       elTitle.textContent = '抽奖规则公示';
       elBody.innerHTML = rulesHtml(F);
       elFoot.innerHTML = '规则版本 ' + esc(F.ruleVersion || '—')
         + ' · 任何人都能按这六条自己复算，算出来的结果应与大屏完全一致';
     } else if (phase === 'roster') {
-      elKicker.textContent = 'ROSTER · 名单公示';
+      elKicker.textContent = '名单公示';
       elTitle.textContent = '抽奖名单公示 · 共 ' + (F.rosterTotal || 0) + ' 人';
       elBody.innerHTML = rosterHtml(F);
       elFoot.innerHTML = '名单指纹 SHA-256：<span style="font-family:Consolas,monospace;color:var(--gold)">'
         + esc(F.rosterHash || '—') + '</span><br>名单已锁定，抽奖期间不再增删';
     } else {
-      elKicker.textContent = 'PARAMETER · 取数';
+      elKicker.textContent = '取数';
       elTitle.textContent = '正在获取公开随机参数';
       elBody.innerHTML = '<div class="dwf-scan">正在读取<span class="dwf-dots"></span><br>'
         + '<em>最新一轮</em>已经签名完成的随机信标</div>';
@@ -144,9 +144,15 @@
       return;
     }
     var phase = F.phase || 'idle';
-    var showParam = !!F.on && phase === 'result' && F.param;
+    // 参数卡只属于「最新那一轮公证开奖」。主持人回看更早的轮次时，
+    // 屏幕上放的是旧轮次的名字，旁边却挂着最新一轮的信标参数——两样对不上，
+    // 懂行的人一眼就会以为参数造假，所以回看旧轮次时把参数卡收起来
+    var viewRound = Number((s && s.draw && s.draw.viewRound) || 0);
+    var staleParam = viewRound > 0 && viewRound !== F.round;
+    var showParam = !!F.on && phase === 'result' && F.param && !staleParam;
     var key = [phase, F.on ? 1 : 0, F.rosterHash, F.rosterTotal, F.round,
-      F.param && F.param.d, F.param && (F.param.fields || []).join(','), F.seed].join('|');
+      F.param && F.param.d, F.param && (F.param.fields || []).join(','), F.seed,
+      staleParam ? 'old' : 'new'].join('|');
 
     if (key !== sig) {
       sig = key;

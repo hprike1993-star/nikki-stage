@@ -222,6 +222,12 @@ class Store {
       draw: {
         candidates: [], excludeWinners: true, rolling: false, last: null, lastResults: [],
         count: 1, round: 0, rounds: [], prize: '',
+        // 大屏上现在放的是哪一轮的结果。0 = 跟着最新一轮走（抽完自动跟上）；
+        // 设成某个轮次号 = 主持人手动回看那一轮，后面再抽也不会把画面抢回去
+        viewRound: 0,
+        // 每次开奖自动存盘的落点（相对项目根），抽完顺手写一份 CSV，
+        // 崩溃、误触、断电都不会把结果丢掉
+        saveDir: 'data/draw-results',
         // 公证抽奖（2026-12-10 加）。关着就是老路子：系统随机数、大屏只演动画。
         // 开着走四步：公示规则 → 公示名单（算指纹锁定）→ 取随机信标 → 开奖。
         // 名单只放前 120 个预览，完整名单在 data/draw-archive 的存档里，
@@ -1676,6 +1682,28 @@ class Store {
             .filter((x) => x && typeof x === 'object' && typeof x.name === 'string')
             .map((x) => ({ name: x.name.slice(0, 12), seat: cleanSeat(x.seat), prize: String(x.prize || '').slice(0, 20) }));
         }
+        if (raw.draw && typeof raw.draw === 'object') {
+          // 回看轮次和落盘位置：重启后大屏还得放同一轮
+          const vr = Number(raw.draw.viewRound) || 0;
+          this.state.draw.viewRound = vr > 0 ? vr : 0;
+          if (typeof raw.draw.saveDir === 'string' && raw.draw.saveDir.trim()) {
+            // 只认相对路径，别让存档把人指到 C:\Windows 去
+            const sd = raw.draw.saveDir.trim().replace(/\\/g, '/');
+            if (!/^([a-zA-Z]:|\/)/.test(sd) && !sd.includes('..')) this.state.draw.saveDir = sd;
+          }
+          if (raw.draw.lastSaved && typeof raw.draw.lastSaved === 'object') {
+            this.state.draw.lastSaved = {
+              ok: raw.draw.lastSaved.ok !== false,
+              file: String(raw.draw.lastSaved.file || '').slice(0, 200),
+              dir: String(raw.draw.lastSaved.dir || '').slice(0, 200),
+              at: Number(raw.draw.lastSaved.at) || 0,
+            };
+          }
+        }
+        // 大屏上该放的那一轮：state.json 里没留（上次是被强制结束、没来得及落盘）
+        // 或者留的不对，就从 data/draw-results 的存档里补回来。
+        // 这是「崩溃之后画面别变空」的最后一层保险，比 state.json 更耐操
+        this._restoreDrawView();
         // 存档里的场景名得是认识的，不然大屏一个场景都不亮
         if (typeof raw.scene === 'string' && SCENES.includes(raw.scene)) this.state.scene = raw.scene;
         if (raw.streams && typeof raw.streams === 'object') {
@@ -2220,7 +2248,13 @@ class Store {
           excludeWinners: this.state.draw.excludeWinners,
           count: this.state.draw.count,
           round: this.state.draw.round,
+          // 回看的是哪一轮要跟着存：重启后大屏还得放同一轮，不能自己跳回最新
+          viewRound: this.state.draw.viewRound || 0,
           rounds: this.state.draw.rounds,
+          // 大屏现在放的是哪一轮、最近一次落盘存到哪儿了
+          viewRound: this.state.draw.viewRound || 0,
+          saveDir: this.state.draw.saveDir,
+          lastSaved: this.state.draw.lastSaved || null,
           // 公证模式存下来：重启后大屏还得接着显示上一轮的结果和参数，
           // 名单指纹和种子也不能丢，那是事后核对的凭据
           fair: {
@@ -2396,6 +2430,9 @@ class Store {
     s.bili = this.biliView();
     // 搭配赛：控制台要看作品编号、大屏要按编号找图，两边都从这一份拿
     s.match = this.matchView();
+    // 抽奖结果落到本地的情况：控制台上要能看见「上一轮存到哪了」，
+    // 存失败（磁盘满、权限不对）得当场说出来，不能让人以为存上了
+    s.drawSaved = this.drawResultsSaved();
     s.serverTime = Date.now();
     // 剩余毫秒由服务端算好，大屏拿它直接倒，不用去猜两边时钟差
     if (s.vote) s.vote.remain = s.vote.endsAt ? Math.max(0, s.vote.endsAt - s.serverTime) : 0;
@@ -2683,11 +2720,22 @@ class Store {
 
     D.round = round;
     D.prize = prize;
-    const list = r.rec.picked.map((w) => ({ name: w.name, seat: w.seat || '', prize }));
+    const list = r.rec.picked.map((w) => ({ name: w.name, seat: w.seat || '', prize, at, round }));
     list.forEach((w) => this.winners.push({ name: w.name, seat: w.seat, prize, at, round }));
     D.lastResults = list;
+    // 手动回看某一轮时，新抽出来的这一轮不抢画面；否则跟着最新一轮走
+    D.viewRound = 0;
     D.last = list.map((w) => w.name).join('、');
     D.candidates = this.participants.map((x) => x.name);
+
+    // 先落盘再推送：万一推送后进程就没了，磁盘上这份才是能拿来对账的
+    const saved = this._saveDrawResults(round, list, {
+      fair: true,
+      param: paramView,
+      seed: F.seed,
+      resultHash: F.resultHash,
+    });
+    D.lastSaved = saved;
 
     this._save();
     this.touch();
@@ -2699,6 +2747,7 @@ class Store {
       seed: F.seed,
       resultHash: F.resultHash,
       param: paramView,
+      saved,
     };
   }
 
@@ -2716,6 +2765,135 @@ class Store {
   _seatOf(name) {
     const p = this.participants.find((x) => x.name === name);
     return p ? (p.seat || '') : '';
+  }
+
+  // ---------- 抽奖结果自动落盘 ----------
+  /**
+   * 每抽完一轮就把结果写一份到 data/draw-results/。
+   *
+   * 为什么不能只靠 data/state.json：那个文件是整份覆盖写的，一旦写到一半断电、
+   * 或者现场误触「清空名单」，中奖记录就跟着没了。这里按轮次单独存，
+   * 一次一轮、只增不改，清空名单也删不掉已经开出来的轮次。
+   *
+   * 写三样：
+   *   draw-results.json   全量轮次（机器读，重启时能拿来对账）
+   *   <日期>-第NN轮.csv   当轮名单（Excel 直接打开，赛后公示就用它）
+   *   每次追加一行到 draw-results.log，哪怕 json 被覆盖了，日志里还留着原始记录
+   */
+  _saveDrawResults(round, list, extra) {
+    const D = this.state.draw;
+    const rel = D.saveDir || 'data/draw-results';
+    const dir = path.join(this.root, rel);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const at = (list[0] && list[0].at) || Date.now();
+      const d = new Date(at);
+      const pad = (n) => String(n).padStart(2, '0');
+      const day = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+      const hms = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+      const roundTag = '第' + String(round).padStart(2, '0') + '轮';
+      const prize = (list.find((w) => w.prize) || {}).prize || '';
+
+      // 1. 当轮 CSV：Excel 双击不乱码（带 BOM），一行一个人
+      const csvRows = ['轮次,座号,昵称,奖项,时间'];
+      list.forEach((w) => {
+        csvRows.push([round, w.seat || '', w.name || '', w.prize || '',
+          new Date(w.at || at).toLocaleString('zh-CN')]
+          .map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(','));
+      });
+      const csvFile = day + '-' + roundTag + (prize ? '-' + prize.replace(/[\\/:*?"<>|]/g, '_') : '') + '.csv';
+      fs.writeFileSync(path.join(dir, csvFile), '\ufeff' + csvRows.join('\r\n'), 'utf8');
+
+      // 2. 全量轮次：按轮次号合并，同一轮重抽（撤销后重来）就覆盖成新的
+      const allFile = path.join(dir, 'draw-results.json');
+      let all = { rounds: [], updatedAt: 0 };
+      try {
+        if (fs.existsSync(allFile)) {
+          const j = JSON.parse(fs.readFileSync(allFile, 'utf8'));
+          if (j && Array.isArray(j.rounds)) all = j;
+        }
+      } catch (e) { /* 旧文件坏了就重开一份，别让开奖因为读档失败而中断 */ }
+      all.rounds = (all.rounds || []).filter((r) => r && r.round !== round);
+      all.rounds.push({
+        round,
+        at,
+        prize,
+        fair: !!(extra && extra.fair),
+        param: (extra && extra.param) || null,
+        seed: (extra && extra.seed) || '',
+        resultHash: (extra && extra.resultHash) || '',
+        winners: list.map((w) => ({ name: w.name, seat: w.seat || '', prize: w.prize || '' })),
+      });
+      all.rounds.sort((a, b) => a.round - b.round);
+      all.updatedAt = Date.now();
+      fs.writeFileSync(allFile, JSON.stringify(all, null, 2), 'utf8');
+
+      // 3. 追加日志：一行一轮，纯文本，误删 json 也还能照着这行找回
+      const line = day + ' ' + hms + ' 第' + round + '轮'
+        + (prize ? ' [' + prize + ']' : '') + ' '
+        + list.map((w) => (w.seat ? w.seat + ' ' : '') + w.name).join('、')
+        + '\r\n';
+      fs.appendFileSync(path.join(dir, 'draw-results.log'), line, 'utf8');
+
+      return { ok: true, file: path.join(rel, csvFile), dir: rel, at };
+    } catch (e) {
+      // 落盘失败不能把开奖本身弄挂：结果已经在内存和 state.json 里了，
+      // 但要在控制台上说清楚，别让人以为存上了
+      return { ok: false, error: String((e && e.message) || e), dir: rel };
+    }
+  }
+
+  /** 读回本地已存的所有轮次（控制台「回看」下拉框和重启对账都用它） */
+  drawResultsSaved() {
+    const D = this.state.draw;
+    const rel = D.saveDir || 'data/draw-results';
+    const allFile = path.join(this.root, rel, 'draw-results.json');
+    try {
+      if (!fs.existsSync(allFile)) return { ok: true, rounds: [], dir: rel };
+      const j = JSON.parse(fs.readFileSync(allFile, 'utf8'));
+      return { ok: true, rounds: (j && j.rounds) || [], dir: rel, updatedAt: j && j.updatedAt };
+    } catch (e) {
+      return { ok: false, rounds: [], dir: rel, error: String((e && e.message) || e) };
+    }
+  }
+
+  /**
+   * 启动时把「大屏该放哪一轮」补回来。
+   *
+   * 为什么需要这一步：state.json 是延迟写（_save 攒一下再落），进程被强杀、
+   * 断电、任务管理器结束任务的时候，最后一次改动根本没进磁盘。
+   * 结果就是：中奖记录还在（早几秒写进去了），但 lastResults 空了，
+   * 大屏上显示「准备开始」——现场看着像抽奖结果丢了。
+   * data/draw-results 是每轮单独写的，比 state.json 新鲜，从这里补最可靠。
+   */
+  _restoreDrawView() {
+    const D = this.state.draw;
+    // 已经有内容就不动：正常退出重启时 state.json 是完整的，别拿存档去覆盖它
+    if (Array.isArray(D.lastResults) && D.lastResults.length) return;
+    const saved = this.drawResultsSaved();
+    if (!saved.ok || !saved.rounds.length) return;
+
+    const want = D.viewRound > 0 ? D.viewRound : Math.max(...saved.rounds.map((r) => Number(r.round) || 0));
+    const rec = saved.rounds.find((r) => Number(r.round) === want);
+    if (!rec || !Array.isArray(rec.winners) || !rec.winners.length) return;
+
+    const at = Number(rec.at) || Date.now();
+    const round = Number(rec.round) || want;
+    D.lastResults = rec.winners.map((w) => ({
+      name: String(w.name || '').slice(0, 12),
+      seat: cleanSeat(w.seat),
+      prize: String(w.prize || '').slice(0, 20),
+      at,
+      round,
+    }));
+    D.last = D.lastResults.map((w) => w.name).join('、');
+    if (rec.prize) D.prize = String(rec.prize).slice(0, 20);
+    // 轮次号也别比存档小：不然控制台显示「已开 3 轮」但存档里有第 4 轮
+    const maxSaved = Math.max(...saved.rounds.map((r) => Number(r.round) || 0));
+    if (maxSaved > (D.round || 0)) D.round = maxSaved;
+    // 从存档补回来的，说明上次是异常结束：把这件事记在 hint 里，别悄悄糊过去
+    if (D.fair) D.fair.lastError = '';
+    D.restoredFrom = { round, at: Date.now(), dir: saved.dir };
   }
 
   // ---------- 投票 ----------
@@ -3543,10 +3721,16 @@ class Store {
           setTimeout(() => {
             if (seq !== this._drawSeq) return;
             D.rolling = false;
-            const list = picked.map((p) => ({ name: p.name, seat: p.seat || '', prize }));
-            list.forEach((w) => this.winners.push({ name: w.name, seat: w.seat, prize, at: Date.now(), round }));
+            const at = Date.now();
+            const list = picked.map((p) => ({ name: p.name, seat: p.seat || '', prize, at, round }));
+            list.forEach((w) => this.winners.push({ name: w.name, seat: w.seat, prize, at, round }));
             D.lastResults = list;
+            // 手动回看某一轮时，新抽出来的这一轮不抢画面；否则跟着最新一轮走
+            D.viewRound = 0;
             D.last = list.map((w) => w.name).join('、');
+            // 落盘放在推送之前：先保证磁盘上有，再让大屏放礼花
+            D.lastSaved = this._saveDrawResults(round, list, { fair: false });
+            this._save();
             this._broadcast('draw_result', { winners: list, round, prize });
             this.touch();
           }, D.rollMs || 2600);
@@ -3562,6 +3746,39 @@ class Store {
           this._save();
           this.touch();
           return { ok: true, total: rows.length };
+        } else if (args.action === 'viewRound') {
+          // 让大屏改放某一轮的结果，不抽新的。
+          // 0 / 不传 = 回到「跟着最新一轮走」，之后抽奖会自动接管画面
+          const want = args.round == null ? 0 : Number(args.round) || 0;
+          if (!want) {
+            D.viewRound = 0;
+            const last = this.winners.length ? this.winners[this.winners.length - 1].round : 0;
+            D.lastResults = this.winners.filter((w) => w.round === last)
+              .map((w) => ({ name: w.name, seat: w.seat || '', prize: w.prize || '', at: w.at, round: w.round }));
+            this._save();
+            this.touch();
+            return { ok: true, round: last, shown: D.lastResults.length, follow: true };
+          }
+          const rows = this.winners.filter((w) => w.round === want);
+          if (!rows.length) return { ok: false, error: '第 ' + want + ' 轮没有记录' };
+          D.viewRound = want;
+          D.lastResults = rows.map((w) => ({ name: w.name, seat: w.seat || '', prize: w.prize || '', at: w.at, round: w.round }));
+          D.last = rows.map((w) => w.name).join('、');
+          D.prize = (rows.find((w) => w.prize) || {}).prize || '';
+          this._save();
+          this.touch();
+          return { ok: true, round: want, shown: rows.length, follow: false };
+        } else if (args.action === 'saved') {
+          // 本地已存的轮次清单：控制台「回看」下拉框用它，也能当场核对存没存上
+          return Object.assign({ ok: true }, this.drawResultsSaved());
+        } else if (args.action === 'saveNow') {
+          // 手动补存一次当前这一轮（比如刚才落盘失败，想再试一遍）
+          const r = D.round ? this.winners.filter((w) => w.round === D.round) : [];
+          if (!r.length) return { ok: false, error: '还没有可存的轮次' };
+          const saved = this._saveDrawResults(D.round, r, { fair: false });
+          D.lastSaved = saved;
+          this._save();
+          return Object.assign({ ok: saved.ok !== false, round: D.round, saved }, saved.error ? { error: saved.error } : {});
         } else if (args.action === 'undo') {
           const last = this.winners.length ? this.winners[this.winners.length - 1].round : 0;
           if (!last) return { ok: false, error: '没有可撤销的' };

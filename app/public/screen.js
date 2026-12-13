@@ -107,7 +107,6 @@ let volumeNow = 0;
 let volumeTarget = 0;
 let rollingTimer = null;
 let rollSig = '';
-let boardSig = '';
 let lastEmoteCount = -1;
 
 /* ---------- 舞台缩放 ---------- */
@@ -603,11 +602,14 @@ function apply(s) {
   } else {
     if (rollingTimer) { clearInterval(rollingTimer); rollingTimer = null; }
     const list = (s.draw.lastResults && s.draw.lastResults.length) ? s.draw.lastResults : [];
-    const sig = JSON.stringify(list) + '#' + (s.draw.round || 0);
+    // 轮次号跟着「正在看的那一轮」走：主持人回看第 2 轮时，屏上就该写第 2 轮，
+    // 不能写最新的第 5 轮（那样人会以为刚抽完 5 个人）
+    const shownRound = (s.draw.viewRound || 0) || (s.draw.round || 0);
+    const sig = JSON.stringify(list) + '#' + shownRound;
     if (sig !== rollSig) {
       rollSig = sig;
       if (list.length) {
-        renderDrawCards(list, s.draw.round, false);
+        renderDrawCards(list, shownRound, false);
         const pz = (list.find((w) => w.prize) || {}).prize || '';
         dwSub.textContent = pz ? '恭喜！' + pz : '恭喜！';
       } else {
@@ -829,9 +831,12 @@ function renderMatchWall(M, skip) {
       return;
     }
     // 分成几列竖排，每列自己循环上滚：一列的内容复制两遍，
-    // 位移刚好等于一份的高度，接回开头看不出缝。列数按作品数收着来，
-    // 只有三五个作品时摊成六列会稀稀拉拉
-    const cols = Math.max(2, Math.min(6, Math.ceil(list.length / 4)));
+    // 位移刚好等于一份的高度，接回开头看不出缝。列数按作品数收着来：
+    // 只有三五个作品时摊成六列会稀稀拉拉，反过来只分两列又会把每张卡拉得极宽，
+    // 照片被压成一条横带（真素材是 16:9，卡片 860px 宽时只剩一条缝）。
+    // 所以下限按「卡片别超过 460px」来定，再按数量往上加，最多六列。
+    const wantCols = Math.max(2, Math.min(list.length, Math.ceil(list.length / 4) + 2));
+    const cols = Math.max(2, Math.min(6, wantCols));
     const buckets = [];
     for (let i = 0; i < cols; i++) buckets.push([]);
     // 名次按排序后的顺序给：得分墙滚起来也知道谁在前面
@@ -998,7 +1003,7 @@ function renderMatchAward(M) {
   if (sig !== mtAwardSig) {
     mtAwardSig = sig;
     if (on) {
-      mtAwardKicker.textContent = list.length > 1 ? 'TOP 3' : 'CHAMPION';
+      mtAwardKicker.textContent = list.length > 1 ? '前三甲' : '冠军';
       // 领奖台顺序：2 号在左、1 号居中、3 号在右。只有一两个人时按名次正着排
       let seq = list;
       if (list.length >= 3) seq = [list[1], list[0], list[2]];
@@ -1027,9 +1032,9 @@ function renderMatch(M) {
   if (!M) return;
   const started = !!M.phase && M.phase !== 'idle';
   mtEmpty.classList.toggle('on', !started);
-  const kindText = M.kind === 'video' ? 'STYLE CONTEST · VIDEO' : 'STYLE CONTEST · PHOTO';
-  const roundText = M.round >= 0 ? '  ·  ROUND ' + (M.round + 1) : '';
-  const phaseText = { result: '  ·  RESULT', voting: '  ·  VOTING', award: '  ·  AWARD' }[M.phase] || '';
+  const kindText = M.kind === 'video' ? '搭配赛 · 视频赛' : '搭配赛 · 照片赛';
+  const roundText = M.round >= 0 ? '　第 ' + (M.round + 1) + ' 轮' : '';
+  const phaseText = { result: '　得分墙', voting: '　投票中', award: '　颁奖' }[M.phase] || '';
   mtKicker.textContent = kindText + roundText + phaseText;
   // 颁奖画面先算：它亮着的时候瀑布墙要让位，一屏只讲一件事
   const awarding = renderMatchAward(M);
@@ -1052,7 +1057,7 @@ if (mtBlinds && !mtBlinds.childElementCount) {
 function renderVote(v) {
   if (!v) return;
   vtQ.textContent = v.question || '还没有设置投票';
-  vtKicker.textContent = v.closed ? '投票已结束' : (v.open ? '投票进行中' : 'VOTE');
+  vtKicker.textContent = v.closed ? '投票已结束' : (v.open ? '投票进行中' : '投票');
   const total = v.options.reduce((n, o) => n + (o.count || 0), 0) || 1;
   if (vtList.dataset.sig !== JSON.stringify(v.options.map((o) => o.id + o.label))) {
     vtList.dataset.sig = JSON.stringify(v.options.map((o) => o.id + o.label));
@@ -1140,7 +1145,7 @@ function renderQuiz(q) {
 
   const nth = q.index >= 0 ? ' · 第 ' + (q.index + 1) + ' 题' : '';
   qzQText.textContent = q.q || '还没有出题';
-  qzKicker.textContent = win ? '答 对 了' : ('QUIZ' + nth);
+  qzKicker.textContent = win ? '答对了' : ('抢答' + nth);
 
   qzWinner.classList.toggle('on', !!win);
   if (win) {
@@ -1268,27 +1273,191 @@ function markHits(html, words) {
     .join('');
 }
 
-/* ---------- 中奖名单 ---------- */
+/* ---------- 中奖名单 ----------
+   人一多就没法一屏摆完：要么把字号一路收小（后排看不清），要么出省略号（名字读不全），
+   两样都不能要。所以改成**分屏循环**：每屏固定 4 列 × 3 行 = 12 个，
+   屏内所有名字用同一个字号（按这 12 个里最长的那个定），放不下的分到下一屏，
+   隔几秒自动翻，翻完一轮从头再来。台上挂多久都能看到每个人。
+   一屏装几个也要看名字长短：名字短的时候一屏 12 个绰绰有余，
+   名字长的时候 12 个会把字号压到看不清，那时就少装几个、多分几屏。 */
+const BD_PAGE_MS = 6000;    // 一屏停多久（含淡入淡出）
+const BD_MIN_FONT = 30;     // 字号下限：大屏后排还看得清的最小值
+const BD_COLS_MAX = 4;      // 一行最多 4 个：5 个以上一行读不过来
+const BD_ROWS_MAX = 3;      // 最多 3 行：再多字号撑不住
+const BD_COL_GAIN = 1.3;    // 减列要换来 1.3 倍以上的字号才值得
+
+let boardSig = '';
+let boardPages = [];        // 每一屏放哪些人
+let boardPerPage = 12;      // 一屏放几个（pickBoardLayout 定）
+let boardCols = 4;          // 一屏摆几列（同上，全场统一）
+let boardPageAt = 0;        // 现在演到第几屏
+let boardTimer = null;      // 翻屏的定时器
+
 function renderBoard(s) {
   const winners = s.winners || [];
   const sig = JSON.stringify(winners.map((w) => [w.round || 0, w.seat || '', w.name]));
   if (sig === boardSig) return;
   boardSig = sig;
-  bdCount.textContent = winners.length ? `共 ${winners.length} 人` : '';
+  bdCount.textContent = winners.length ? `${winners.length} 位` : '';
   if (!winners.length) {
     bdGrid.dataset.n = '0';
     bdGrid.innerHTML = '<div class="bd-empty">还没有开奖</div>';
     bdSub.textContent = '抽完奖会自动挂上来';
+    stopBoardLoop();
     return;
   }
-  bdGrid.dataset.n = String(Math.min(16, Math.max(1, winners.length)));
-  bdGrid.innerHTML = winners.map((w) => `
+  // 一屏装几个、摆几列：按名字长短现场量，不是拍脑袋定的
+  const layout = pickBoardLayout(winners);
+  boardPerPage = layout.per;
+  boardCols = layout.cols;
+  boardPages = [];
+  for (let i = 0; i < winners.length; i += boardPerPage) boardPages.push(winners.slice(i, i + boardPerPage));
+  boardPageAt = 0;
+  paintBoardPage();
+  startBoardLoop();
+}
+
+/** 决定「一屏放几个、摆几列」。
+ *  原则：一屏能放下就不分屏（少翻屏），字号只在真的放不下时才缩。
+ *  所以 per 先取能取的最大值（12 和人数取小），在这个 per 下再看列数：
+ *  4 列是默认排法；只有当减列能让字号明显变大（≥1.3 倍）而且排出来还是整齐的
+ *  （不会剩一个孤零零在最后一行）时，才换成少列——比如 4 个人摆成 2×2，
+ *  字号能从 38px 到 62px，那就值得换。
+ *  不估算，直接临时把这一屏真铺一遍量。量的时候整块 visibility:hidden，
+ *  函数同步跑完，中间不会闪一帧出去。 */
+function pickBoardLayout(winners) {
+  const n = winners.length;
+  const longest = winners.reduce(
+    (acc, w) => (String(w.name || '').length > String(acc.name || '').length ? w : acc), winners[0]);
+  const prev = {
+    vis: bdGrid.style.visibility,
+    n: bdGrid.dataset.n,
+    cols: bdGrid.style.getPropertyValue('--bd-cols'),
+    html: bdGrid.innerHTML,
+  };
+  bdGrid.style.visibility = 'hidden';
+
+  /** 给定「每屏几个 + 几列」，这个名字最大能放到多少号字 */
+  const measure = (per, cols) => {
+    bdGrid.dataset.n = String(per);
+    bdGrid.style.setProperty('--bd-cols', String(cols));
+    bdGrid.innerHTML = `<div class="bd-card"><span class="bd-seat">88桌</span>`
+      + `<span class="bd-name">${escapeHtml(longest.name || '')}</span>`
+      + `<span class="bd-round">第 1 轮</span></div>`;
+    const el = bdGrid.querySelector('.bd-name');
+    let size = parseFloat(getComputedStyle(el).fontSize) || 44;
+    el.style.fontSize = size + 'px';
+    // 从这一档的基准字号往下收，收到放得下为止
+    for (let i = 0; i < 30 && size > BD_MIN_FONT; i++) {
+      if (el.scrollWidth <= el.clientWidth) break;
+      size = Math.max(BD_MIN_FONT, Math.floor(size * 0.94));
+      el.style.fontSize = size + 'px';
+    }
+    return size;
+  };
+
+  /** 这个 per 下所有合法列数的字号。合法 = 不超过 3 行、最后一行不孤零零一个 */
+  const colsFor = (per) => {
+    const out = [];
+    for (let cols = BD_COLS_MAX; cols >= 1; cols--) {
+      if (cols > per) continue;
+      if (Math.ceil(per / cols) > BD_ROWS_MAX) continue;
+      // 4 个摆 3 列会排成 3+1，最后一行孤零零一个，像漏了人
+      if (per > 1 && per % cols === 1) continue;
+      out.push({ cols, size: measure(per, cols) });
+    }
+    return out;
+  };
+
+  // per 从大到小试：一屏能放下就不分屏
+  let picked = null;
+  for (const per of [12, 9, 8, 6, 4, 3, 2, 1]) {
+    if (per > n) continue;
+    const list = colsFor(per);
+    if (!list.length) continue;
+    // 这个 per 下有没有放得下的排法
+    const fit = list.filter((c) => c.size >= BD_MIN_FONT);
+    if (!fit.length) continue;
+    // 4 列是默认；别的列数要换来明显更大的字才换
+    const four = list.find((c) => c.cols === 4);
+    let best = four || fit[0];
+    for (const c of fit) {
+      if (c.size >= best.size * BD_COL_GAIN) best = c;
+    }
+    picked = { per, cols: best.cols, size: best.size };
+    break;
+  }
+  if (!picked) picked = { per: 1, cols: 1, size: BD_MIN_FONT };
+
+  // 还原现场
+  bdGrid.innerHTML = prev.html;
+  bdGrid.style.visibility = prev.vis;
+  if (prev.n) bdGrid.dataset.n = prev.n; else delete bdGrid.dataset.n;
+  if (prev.cols) bdGrid.style.setProperty('--bd-cols', prev.cols);
+  else bdGrid.style.removeProperty('--bd-cols');
+  return picked;
+}
+
+function paintBoardPage() {
+  const page = boardPages[boardPageAt] || [];
+  const total = boardPages.length;
+  // 人数按「这一屏实际有几个人」给字号档位；最后一屏不满时档位会更大，正好
+  bdGrid.dataset.n = String(Math.min(16, Math.max(1, page.length)));
+  // 列数跟着布局走，不是每屏重算：pickBoardLayout 定的列数是按全场最长名字量的，
+  // 最后一屏人少时如果又按人数重算成 3 列，字号会突然变大，翻屏时一跳一跳
+  const cols = Math.min(boardCols, Math.max(1, page.length));
+  bdGrid.style.setProperty('--bd-cols', String(cols));
+  bdGrid.innerHTML = page.map((w) => `
     <div class="bd-card">
       <span class="bd-seat">${escapeHtml(w.seat || '—')}</span>
       <span class="bd-name">${escapeHtml(w.name)}</span>
       <span class="bd-round">第 ${w.round || 1} 轮</span>
     </div>`).join('');
-  bdSub.textContent = `恭喜以上 ${winners.length} 位同好`;
+  // 屏内统一字号：按这一屏里最长的名字定，短的也用这个字号。
+  // 一屏之内字号一致，看起来是「一份名单」，不是「一堆大小不一的字」
+  fitBoardNames();
+  bdSub.textContent = total > 1
+    ? `恭喜以上 ${boardSig ? JSON.parse(boardSig).length : page.length} 位同好 · 第 ${boardPageAt + 1} / ${total} 屏`
+    : `恭喜以上 ${page.length} 位同好`;
+}
+
+/** 这一屏所有名字统一一个字号：收到最长的那个刚好放得下 */
+function fitBoardNames() {
+  const els = Array.from(bdGrid.querySelectorAll('.bd-name'));
+  if (!els.length) return;
+  els.forEach((el) => { el.style.fontSize = ''; el.classList.remove('wrap'); });
+  const base = parseFloat(getComputedStyle(els[0]).fontSize) || 44;
+  const fits = () => els.every((el) => el.scrollWidth <= el.clientWidth);
+  let size = base;
+  els.forEach((el) => { el.style.fontSize = size + 'px'; });
+  for (let i = 0; i < 40 && size > BD_MIN_FONT; i++) {
+    if (fits()) break;
+    size = Math.max(BD_MIN_FONT, Math.floor(size * 0.94));
+    els.forEach((el) => { el.style.fontSize = size + 'px'; });
+  }
+  // 收到下限还放不下（二十个字那种极端名字）：这一屏折成两行，别用省略号糊过去
+  if (!fits()) els.forEach((el) => el.classList.add('wrap'));
+}
+
+/** 多屏时定时翻页，翻完一轮从头再来；只有一屏就不开定时器 */
+function startBoardLoop() {
+  stopBoardLoop();
+  if (boardPages.length <= 1) return;
+  boardTimer = setInterval(() => {
+    // 不在中奖名单这一屏就停下：省得主持人切走了还在后台空转
+    if (document.body.dataset.scene !== 'board') return;
+    boardPageAt = (boardPageAt + 1) % boardPages.length;
+    // 换屏用淡出淡入，别硬切
+    bdGrid.classList.add('bd-swap');
+    setTimeout(() => {
+      paintBoardPage();
+      bdGrid.classList.remove('bd-swap');
+    }, 220);
+  }, BD_PAGE_MS);
+}
+
+function stopBoardLoop() {
+  if (boardTimer) { clearInterval(boardTimer); boardTimer = null; }
 }
 
 /* ---------- 弹幕 ---------- */
