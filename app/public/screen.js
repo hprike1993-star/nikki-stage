@@ -62,6 +62,9 @@ const mtEmpty = document.getElementById('mtEmpty');
 const pinBox = document.getElementById('pinBox');
 const connTip = document.getElementById('connTip');
 const sbClock = document.getElementById('sbClock');
+const sbKicker = document.getElementById('sbKicker');
+const sbTitle = document.getElementById('sbTitle');
+const sbSub = document.getElementById('sbSub');
 const unlock = document.getElementById('unlock');
 const skinLayer = document.getElementById('skinLayer');
 const skinEl = document.getElementById('skinEl');
@@ -228,6 +231,31 @@ function setScene(name) {
   if (name === 'black') document.body.classList.add('blackout');
   else document.body.classList.remove('blackout');
   lastScene = name;
+}
+
+/* ---------- 待机屏文字 ----------
+   小标题 / 大标题 / 寄语都能在控制台「外观 → 待机屏文字」里改；
+   老存档没有这个字段时用默认文字（页面里的静态文字也是同一套默认值）。 */
+const STANDBY_TEXT_DEFAULT = {
+  kicker: '无限暖暖 · 生日会',
+  title: '暖暖生贺大屏',
+  sub: '愿你走过的每一段路，都开满花',
+};
+function renderStandbyText(t) {
+  try {
+    const v = (t && typeof t === 'object') ? t : {};
+    const pick = (k) => (typeof v[k] === 'string' ? v[k] : STANDBY_TEXT_DEFAULT[k]);
+    if (sbKicker) { const s = pick('kicker'); sbKicker.textContent = s; sbKicker.style.display = s ? '' : 'none'; }
+    if (sbSub) { const s = pick('sub'); sbSub.textContent = s; sbSub.style.display = s ? '' : 'none'; }
+    if (sbTitle) {
+      const s = pick('title');
+      sbTitle.textContent = s;
+      sbTitle.style.display = s ? '' : 'none';
+      // 1920 画布左右各留 140px；标题带 0.1em 字距，字号约等于 1.1em 宽。超过 11 个字自动收小，长句不顶出画面
+      const n = Array.from(s).length;
+      sbTitle.style.fontSize = (n > 11 ? Math.max(48, Math.floor(1640 / (n * 1.1))) : 128) + 'px';
+    }
+  } catch (err) {}
 }
 
 /* ---------- 直播流模块 ----------
@@ -509,6 +537,9 @@ function apply(s) {
 
   // 画面让位：边框压边的时候只缩场景这一层，边框和弹幕留在原地
   applyView(s.skin && s.skin.view);
+
+  // 待机屏三行文字
+  renderStandbyText(s.standby);
 
   if (s.scene !== lastScene) setScene(s.scene);
   renderLive(s);

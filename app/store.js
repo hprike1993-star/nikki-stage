@@ -38,7 +38,7 @@ const MATCH_ANIM_ALIAS = { lr: 'fade', rl: 'fade', tb: 'rise', bt: 'rise', zoom:
 const MATCH_KINDS = ['photo', 'video'];
 const MATCH_PHASES = ['idle', 'prep', 'showing', 'wall', 'voting', 'result', 'award'];
 const KIND_DEFAULT_TITLE = {
-  standby: '待机', danmaku: '弹幕墙', live: '线上分会场', image: '图片轮播',
+  standby: '暖暖生贺大屏', danmaku: '弹幕墙', live: '线上分会场', image: '图片轮播',
   mv: '影像', music: '音乐', ppt: 'PPT', draw: '抽奖', vote: '投票', quiz: '竞猜',
   board: '中奖名单', black: '黑场',
 };
@@ -209,6 +209,13 @@ class Store {
       streams: { source: 'bili', url: '', deviceId: '', deviceLabel: '' },
       // view 是画面自己的位置：边框不透明会压住边缘，靠它把画面缩小挪进去
       skin: { list: [], current: '', opacity: 1, anim: 'none', view: { scale: 1, x: 0, y: 0 } },
+      // 待机屏（大屏请柬）的三行文字：控制台「外观 → 待机屏文字」可改，跟着 state 保存
+      standby: {
+        label: '暖暖生贺大屏',
+        kicker: '无限暖暖 · 生日会',
+        title: '暖暖生贺大屏',
+        sub: '愿你走过的每一段路，都开满花',
+      },
       // 大屏图层：数组顺序就是叠放顺序，z 由顺序算（screen.js 里 index*10）。
       // 现场偶尔需要把弹幕提到边框上面，或者把背景光斑关掉，都从这里调。
       layers: [
@@ -1773,6 +1780,13 @@ class Store {
             if (typeof v.y === 'number') this.state.skin.view.y = Math.max(-30, Math.min(30, v.y));
           }
         }
+        if (raw.standby && typeof raw.standby === 'object') {
+          const T = this.state.standby;
+          if (typeof raw.standby.label === 'string') T.label = raw.standby.label.trim().slice(0, 16) || this._default().standby.label;
+          if (typeof raw.standby.kicker === 'string') T.kicker = raw.standby.kicker.slice(0, 30);
+          if (typeof raw.standby.title === 'string') T.title = raw.standby.title.slice(0, 24);
+          if (typeof raw.standby.sub === 'string') T.sub = raw.standby.sub.slice(0, 60);
+        }
         if (raw.draw && typeof raw.draw.excludeWinners === 'boolean') {
           this.state.draw.excludeWinners = raw.draw.excludeWinners;
         }
@@ -2300,6 +2314,7 @@ class Store {
           view: this.state.skin.view,
           off: this._skinOff,
         },
+        standby: this.state.standby,
         // 搭配赛只存设定：作品、票、轮次都是现场状态，重启重新扫文件夹就好，
         // 把一百个作品的票数写进存档反而容易跟磁盘对不上
         match: {
@@ -3973,6 +3988,25 @@ class Store {
         this._save();
         this.touch();
         return { ok: true, quiz: { index: Q.index, open: Q.open, winner: Q.winner } };
+      }
+      // 待机屏文字（大屏开场前挂着的那份请柬）
+      case 'standby_text': {
+        const T = S.standby || (S.standby = this._default().standby);
+        if (args.action === 'reset') {
+          S.standby = this._default().standby;
+        } else if (args.action === 'set') {
+          const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+          if (typeof args.label === 'string') {
+            const lab = clean(args.label, 16);
+            T.label = lab || this._default().standby.label;
+          }
+          if (typeof args.kicker === 'string') T.kicker = clean(args.kicker, 30);
+          if (typeof args.title === 'string') T.title = clean(args.title, 24);
+          if (typeof args.sub === 'string') T.sub = clean(args.sub, 60);
+        } else return { ok: false, error: '未知待机屏文字指令' };
+        this._save();
+        this.touch();
+        return { ok: true, standby: S.standby };
       }
       // 边框皮肤
       case 'skin': {

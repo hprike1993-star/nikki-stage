@@ -227,6 +227,8 @@ function render(s) {
 
   // 边框皮肤
   renderSkin(s.skin || {});
+  // 待机屏文字
+  renderStandbyText(s.standby || {});
 
   // 抽奖
   const winners = s.winners || [];
@@ -316,6 +318,32 @@ function render(s) {
 }
 
 /* ---------- 边框皮肤 ---------- */
+const STANDBY_TEXT_DEFAULT = {
+  label: '暖暖生贺大屏',
+  kicker: '无限暖暖 · 生日会',
+  title: '暖暖生贺大屏',
+  sub: '愿你走过的每一段路，都开满花',
+};
+function renderStandbyText(t) {
+  const v = (t && typeof t === 'object') ? t : {};
+  const fill = (id, key) => {
+    const el = $(id);
+    if (!el) return;
+    const s = typeof v[key] === 'string' && v[key] ? v[key] : STANDBY_TEXT_DEFAULT[key];
+    if (document.activeElement !== el && el.value !== s) el.value = s;
+  };
+  fill('stLabel', 'label');
+  fill('stKicker', 'kicker');
+  fill('stTitle', 'title');
+  fill('stSub', 'sub');
+  // 控制台场景按钮 / 节目单里对这个场景的称呼
+  const label = typeof v.label === 'string' && v.label.trim() ? v.label.trim() : STANDBY_TEXT_DEFAULT.label;
+  if ($('sceneStandbyLabel')) $('sceneStandbyLabel').textContent = label;
+  if (KIND_LABEL.standby !== label) {
+    KIND_LABEL.standby = label;
+    pgList.dataset.sig = ''; // 节目单里的模块下拉要重画，选项名跟着变
+  }
+}
 function renderSkin(k) {
   const box = $('skinList');
   const list = k.list || [];
@@ -368,7 +396,7 @@ function renderSkin(k) {
 }
 
 const KIND_LABEL = {
-  standby: '待机画面', danmaku: '弹幕墙', live: '线上分会场', image: '图片', mv: 'MV', music: '音乐',
+  standby: '暖暖生贺大屏', danmaku: '弹幕墙', live: '线上分会场', image: '图片', mv: 'MV', music: '音乐',
   ppt: 'PPT', draw: '抽奖', vote: '投票', quiz: '竞猜', board: '中奖名单', black: '黑场',
 };
 const PG_KINDS = ['standby', 'danmaku', 'live', 'image', 'mv', 'music', 'ppt', 'draw', 'vote', 'quiz', 'board', 'black'];
@@ -1108,6 +1136,29 @@ $('skinOpacity').addEventListener('input', (e) => {
 });
 $('skinOpacity').addEventListener('change', (e) => {
   send('skin', { action: 'opacity', value: Number(e.target.value) / 100 });
+});
+$('stSave').addEventListener('click', async () => {
+  const r = await send('standby_text', {
+    action: 'set',
+    label: $('stLabel').value,
+    kicker: $('stKicker').value,
+    title: $('stTitle').value,
+    sub: $('stSub').value,
+  });
+  if (r && r.ok) toast('待机屏文字已更新');
+});
+$('stReset').addEventListener('click', async () => {
+  const r = await send('standby_text', { action: 'reset' });
+  if (r && r.ok) {
+    ['stLabel', 'stKicker', 'stTitle', 'stSub'].forEach((id) => { if (document.activeElement === $(id)) $(id).blur(); });
+    renderStandbyText(r.standby || {});
+    toast('已恢复默认待机屏文字');
+  }
+});
+['stLabel', 'stKicker', 'stTitle', 'stSub'].forEach((id) => {
+  $(id).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); $('stSave').click(); }
+  });
 });
 document.querySelectorAll('button[data-anim]').forEach((b) => {
   b.addEventListener('click', () => send('skin', { action: 'anim', value: b.dataset.anim }));

@@ -74,7 +74,7 @@
     <div class="card">
       <div class="card-h">场景 <span class="hint">点一下直接切，不用二次确认</span></div>
       <div class="scene-grid" id="sceneGrid">
-        <button data-scene="standby"><b>待机</b><em>开场前挂着</em></button>
+        <button data-scene="standby"><b id="sceneStandbyLabel">暖暖生贺大屏</b><em>开场前挂着</em></button>
         <button data-scene="danmaku"><b>弹幕墙</b><em>弹幕铺满</em></button>
         <button data-scene="image"><b>图片</b><em>投稿轮播</em></button>
         <button data-scene="mv"><b>影像</b><em>MV 播放</em></button>
@@ -767,6 +767,31 @@
 
   <!-- ============ 外观（边框 + 图层） ============ -->
   <section class="page" data-page="skin">
+    <div class="card">
+      <div class="card-h">待机屏文字 <span class="hint">开场前挂在大屏上的请柬，三行字都能改</span></div>
+      <div class="row gap">
+        <span class="lbl">场景名称</span>
+        <input type="text" id="stLabel" maxlength="16" placeholder="暖暖生贺大屏" />
+      </div>
+      <div class="row gap">
+        <span class="lbl">小标题</span>
+        <input type="text" id="stKicker" maxlength="30" placeholder="无限暖暖 · 生日会" />
+      </div>
+      <div class="row gap">
+        <span class="lbl">大标题</span>
+        <input type="text" id="stTitle" maxlength="24" placeholder="暖暖生贺大屏" />
+      </div>
+      <div class="row gap">
+        <span class="lbl">寄语</span>
+        <input type="text" id="stSub" maxlength="60" placeholder="愿你走过的每一段路，都开满花" />
+      </div>
+      <div class="row gap">
+        <button class="primary" id="stSave">保存文字</button>
+        <button class="ghost" id="stReset">恢复默认</button>
+        <span class="hint" id="stMeta">保存后大屏立刻更新；清空某一项就不显示那一行</span>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-h">大屏边框 <span class="hint" id="skinMeta"></span></div>
       <div class="skin-grid" id="skinList"></div>

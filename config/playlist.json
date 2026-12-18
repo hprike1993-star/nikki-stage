@@ -2,7 +2,7 @@
   "_readme": "节目单。一项只有 title（名字）和 kind（用哪个模块），控制台按「下一项」就按这个顺序走。kind 可选：standby / danmaku / live / image / mv / music / ppt / draw / vote / quiz / board / black。",
   "items": [
     {
-      "title": "开场 · 待机",
+      "title": "开场 · 暖暖生贺大屏",
       "kind": "standby"
     },
     {
@@ -38,7 +38,7 @@
       "kind": "board"
     },
     {
-      "title": "结束 · 待机",
+      "title": "结束 · 暖暖生贺大屏",
       "kind": "standby"
     }
   ]
