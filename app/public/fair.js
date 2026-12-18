@@ -62,6 +62,18 @@
         + (r.seat ? ' · ' + esc(r.seat) : '') + '</div>';
     }).join('');
     var many = rows.length > 48 ? ' many' : ' fit';
+    // 超过 120 人静态网格一屏装不下（以前只给前 120 个，后面的根本看不见）。
+    // 改成向上循环滚动的字幕：两份同样的名单首尾相接，走完一份无缝接回开头
+    if (rows.length > 120) {
+      var sec = Math.max(20, Math.round(rows.length / 8 * 1.6));
+      var copy = '<div class="dwf-names" data-n="many">' + names + '</div>';
+      return '<div class="dwf-marquee">'
+        + '<div class="dwf-marquee-track" style="animation-duration:' + sec + 's">'
+        + '<div class="dwf-marquee-copy">' + copy + '</div>'
+        + '<div class="dwf-marquee-copy" aria-hidden="true">' + copy + '</div>'
+        + '</div></div>'
+        + '<div class="dwf-more">共 ' + (F.rosterTotal || rows.length) + ' 人 · 名单自动向上循环滚动 · 完整名单见导出图</div>';
+    }
     var more = F.rosterTotal > rows.length
       ? '<div class="dwf-more">屏幕只放得下前 ' + rows.length + ' 个，完整名单见导出图</div>'
       : '';

@@ -377,7 +377,10 @@
         <button class="ghost" id="fairRules">公示规则</button>
         <button class="ghost" id="fairRoster">公示名单</button>
         <button class="ghost" id="fairShowResult">展示本轮结果</button>
-        <button class="ghost" id="fairImg">导出公证图</button>
+        <span class="tip-wrap">
+          <button class="ghost" id="fairImg">导出公证图</button>
+          <span class="tip-pop" id="fairImgTip" role="tooltip"></span>
+        </span>
       </div>
       <div class="hint" id="fairHint">开启后「开始抽奖」改走公证流程：先公示规则和名单，再取 drand 公共随机信标里已经签名完成的那一轮当随机参数，结果和参数一起印在导出图上，任何人都能复算。</div>
       <div class="hint" id="fairState"></div>
@@ -404,8 +407,12 @@
         <button class="ghost" id="drawPickShow">放到大屏</button>
         <button class="ghost" id="drawPickClear">回到最新一轮</button>
         <span class="grow"></span>
-        <button class="ghost small" id="drawFeedTop">↑ 最早</button>
-        <button class="ghost small" id="drawFeedEnd">最新 ↓</button>
+        <button class="danger-ghost small" id="drawReset" title="清空全部开奖记录并重置轮次">清空开奖记录</button>
+      </div>
+      <div class="confirm-bar" id="drawResetConfirm">
+        <span class="confirm-txt">清空全部开奖记录？中奖名单、已开轮次、大屏上的结果，以及本地 data/draw-results 和 data/draw-archive 里的存档都会删掉，不能恢复。名单和轮次编排不动。</span>
+        <button class="danger" id="drawResetYes">确认清空</button>
+        <button class="ghost" id="drawResetNo">取消</button>
       </div>
       <div class="feed tall draw-feed" id="drawFeed"></div>
       <div class="hint" id="drawSaveMeta"></div>

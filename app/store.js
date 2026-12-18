@@ -1810,6 +1810,11 @@ class Store {
           if (typeof R.round === 'number') F.round = R.round | 0;
           if (typeof R.rosterHash === 'string') F.rosterHash = R.rosterHash;
           if (typeof R.rosterTotal === 'number') F.rosterTotal = R.rosterTotal | 0;
+          if (Array.isArray(R.rosterPreview)) {
+            F.rosterPreview = R.rosterPreview.slice(0, 5000)
+              .filter((r) => r && typeof r === 'object' && typeof r.name === 'string')
+              .map((r) => ({ i: Number(r.i) || 0, name: r.name.slice(0, 12), seat: String(r.seat || '').slice(0, 20) }));
+          }
           if (R.param && typeof R.param === 'object') F.param = R.param;
           if (typeof R.seed === 'string') F.seed = R.seed;
           if (typeof R.seedText === 'string') F.seedText = R.seedText;
@@ -2266,7 +2271,6 @@ class Store {
           viewRound: this.state.draw.viewRound || 0,
           rounds: this.state.draw.rounds,
           // 大屏现在放的是哪一轮、最近一次落盘存到哪儿了
-          viewRound: this.state.draw.viewRound || 0,
           saveDir: this.state.draw.saveDir,
           lastSaved: this.state.draw.lastSaved || null,
           // 公证模式存下来：重启后大屏还得接着显示上一轮的结果和参数，
@@ -2279,6 +2283,8 @@ class Store {
             beaconRound: this.state.draw.fair.beaconRound,
             rosterHash: this.state.draw.fair.rosterHash,
             rosterTotal: this.state.draw.fair.rosterTotal,
+            // 名单预览也存下来：重启后正停在「名单公示」屏，大屏还得有一整份名单可滚
+            rosterPreview: this.state.draw.fair.rosterPreview || [],
             param: this.state.draw.fair.param,
             seed: this.state.draw.fair.seed,
             seedText: this.state.draw.fair.seedText,
@@ -2613,8 +2619,9 @@ class Store {
     const roster = fair.rosterOf(this.participants);
     F.rosterHash = roster.hash;
     F.rosterTotal = roster.rows.length;
-    // 大屏最多摆 120 个名字，再多就画不下了；完整名单在存档里
-    F.rosterPreview = roster.rows.slice(0, 120);
+    // 名单全量给大屏：超过 120 人时大屏那边会改成向上循环滚动的字幕，
+    // 不再只放前 120 个。存档体积不大（350 人约十几 KB），换来谁都能被公示到
+    F.rosterPreview = roster.rows;
     return roster;
   }
 
@@ -2806,7 +2813,9 @@ class Store {
       const pad = (n) => String(n).padStart(2, '0');
       const day = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
       const hms = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-      const roundTag = '第' + String(round).padStart(2, '0') + '轮';
+      // 文件名用「日期-时分秒」，不用第几轮：撤销后重抽还是同一个轮次号，
+      // 按轮次号起名的话第二次会把第一次的文件覆盖掉，旧的那次就对不了账了
+      const stamp = day + '-' + hms;
       const prize = (list.find((w) => w.prize) || {}).prize || '';
 
       // 1. 当轮 CSV：Excel 双击不乱码（带 BOM），一行一个人
@@ -2816,10 +2825,22 @@ class Store {
           new Date(w.at || at).toLocaleString('zh-CN')]
           .map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(','));
       });
-      const csvFile = day + '-' + roundTag + (prize ? '-' + prize.replace(/[\\/:*?"<>|]/g, '_') : '') + '.csv';
-      fs.writeFileSync(path.join(dir, csvFile), '\ufeff' + csvRows.join('\r\n'), 'utf8');
+      const csvBody = '\ufeff' + csvRows.join('\r\n');
+      // 同一秒里撞名（手动补存、或两次开奖贴得很近）：内容一样就沿用原文件，
+      // 内容不同就加 -2、-3 往后排，绝不覆盖掉另一份结果
+      let csvFile = stamp + '.csv';
+      let seq = 2;
+      while (fs.existsSync(path.join(dir, csvFile))) {
+        let old = '';
+        try { old = fs.readFileSync(path.join(dir, csvFile), 'utf8'); } catch (e) {}
+        if (old === csvBody) break;
+        csvFile = stamp + '-' + (seq++) + '.csv';
+      }
+      fs.writeFileSync(path.join(dir, csvFile), csvBody, 'utf8');
+      const recId = csvFile.replace(/\.csv$/i, '');
 
-      // 2. 全量轮次：按轮次号合并，同一轮重抽（撤销后重来）就覆盖成新的
+      // 2. 全量记录：一次落盘一条，按 id（日期时间）区分，不按轮次号去重。
+      //    撤销重抽会有两条同轮次的记录，各自留着，回看时取最近那条
       const allFile = path.join(dir, 'draw-results.json');
       let all = { rounds: [], updatedAt: 0 };
       try {
@@ -2828,8 +2849,10 @@ class Store {
           if (j && Array.isArray(j.rounds)) all = j;
         }
       } catch (e) { /* 旧文件坏了就重开一份，别让开奖因为读档失败而中断 */ }
-      all.rounds = (all.rounds || []).filter((r) => r && r.round !== round);
+      all.rounds = (all.rounds || []).filter((r) => r && r.id !== recId);
       all.rounds.push({
+        id: recId,
+        file: csvFile,
         round,
         at,
         prize,
@@ -2839,7 +2862,7 @@ class Store {
         resultHash: (extra && extra.resultHash) || '',
         winners: list.map((w) => ({ name: w.name, seat: w.seat || '', prize: w.prize || '' })),
       });
-      all.rounds.sort((a, b) => a.round - b.round);
+      all.rounds.sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
       all.updatedAt = Date.now();
       fs.writeFileSync(allFile, JSON.stringify(all, null, 2), 'utf8');
 
@@ -2847,10 +2870,10 @@ class Store {
       const line = day + ' ' + hms + ' 第' + round + '轮'
         + (prize ? ' [' + prize + ']' : '') + ' '
         + list.map((w) => (w.seat ? w.seat + ' ' : '') + w.name).join('、')
-        + '\r\n';
+        + ' → ' + csvFile + '\r\n';
       fs.appendFileSync(path.join(dir, 'draw-results.log'), line, 'utf8');
 
-      return { ok: true, file: path.join(rel, csvFile), dir: rel, at };
+      return { ok: true, file: path.join(rel, csvFile), csv: csvFile, dir: rel, at, id: recId };
     } catch (e) {
       // 落盘失败不能把开奖本身弄挂：结果已经在内存和 state.json 里了，
       // 但要在控制台上说清楚，别让人以为存上了
@@ -2888,12 +2911,24 @@ class Store {
     const saved = this.drawResultsSaved();
     if (!saved.ok || !saved.rounds.length) return;
 
-    const want = D.viewRound > 0 ? D.viewRound : Math.max(...saved.rounds.map((r) => Number(r.round) || 0));
-    const rec = saved.rounds.find((r) => Number(r.round) === want);
-    if (!rec || !Array.isArray(rec.winners) || !rec.winners.length) return;
+    // 撤销过的那次开奖不能拿来恢复：文件还在（留着对账），但记录上标了 undone
+    const usable = saved.rounds.filter((r) => r && r.undone !== true && Array.isArray(r.winners) && r.winners.length);
+    if (!usable.length) return;
+
+    // 同轮次可能有多次尝试（撤销重抽），取时间最新的那条
+    let rec;
+    if (D.viewRound > 0) {
+      const same = usable.filter((r) => Number(r.round) === D.viewRound)
+        .sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+      rec = same.length ? same[same.length - 1] : null;
+    } else {
+      const byTime = usable.slice().sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+      rec = byTime[byTime.length - 1];
+    }
+    if (!rec) return;
 
     const at = Number(rec.at) || Date.now();
-    const round = Number(rec.round) || want;
+    const round = Number(rec.round) || 1;
     D.lastResults = rec.winners.map((w) => ({
       name: String(w.name || '').slice(0, 12),
       seat: cleanSeat(w.seat),
@@ -2904,11 +2939,31 @@ class Store {
     D.last = D.lastResults.map((w) => w.name).join('、');
     if (rec.prize) D.prize = String(rec.prize).slice(0, 20);
     // 轮次号也别比存档小：不然控制台显示「已开 3 轮」但存档里有第 4 轮
-    const maxSaved = Math.max(...saved.rounds.map((r) => Number(r.round) || 0));
+    const maxSaved = Math.max(...usable.map((r) => Number(r.round) || 0));
     if (maxSaved > (D.round || 0)) D.round = maxSaved;
     // 从存档补回来的，说明上次是异常结束：把这件事记在 hint 里，别悄悄糊过去
     if (D.fair) D.fair.lastError = '';
     D.restoredFrom = { round, at: Date.now(), dir: saved.dir };
+  }
+
+  /** 撤销一轮时，把它那条存档标成 undone（文件不删，留着对账；重启恢复会跳过它） */
+  _markDrawAttemptUndone(round) {
+    const rel = this.state.draw.saveDir || 'data/draw-results';
+    const allFile = path.join(this.root, rel, 'draw-results.json');
+    try {
+      if (!fs.existsSync(allFile)) return;
+      const j = JSON.parse(fs.readFileSync(allFile, 'utf8'));
+      if (!j || !Array.isArray(j.rounds)) return;
+      for (let i = j.rounds.length - 1; i >= 0; i--) {
+        const r = j.rounds[i];
+        if (r && Number(r.round) === Number(round) && !r.undone) {
+          r.undone = true;
+          r.undoneAt = Date.now();
+          break;
+        }
+      }
+      fs.writeFileSync(allFile, JSON.stringify(j, null, 2), 'utf8');
+    } catch (e) { /* 标不了不影响撤销本身 */ }
   }
 
   // ---------- 投票 ----------
@@ -3786,6 +3841,37 @@ class Store {
         } else if (args.action === 'saved') {
           // 本地已存的轮次清单：控制台「回看」下拉框用它，也能当场核对存没存上
           return Object.assign({ ok: true }, this.drawResultsSaved());
+        } else if (args.action === 'resetRecords') {
+          // 清空开奖记录并重置轮次：名单和轮次编排不动。
+          // 本地自动存档也一起清，不然重启时 _restoreDrawView 会把刚清掉的记录又捞回来
+          if (D.rolling) return { ok: false, error: '正在抽，等这一轮落定再清' };
+          this.winners = [];
+          D.round = 0;
+          D.last = null;
+          D.lastResults = [];
+          D.viewRound = 0;
+          D.prize = '';
+          D.rolling = false;
+          this._drawSeq = (this._drawSeq || 0) + 1;
+          D.lastSaved = null;
+          D.restoredFrom = null;
+          const F = D.fair;
+          if (F) {
+            F.round = 0;
+            F.picked = [];
+            F.param = null;
+            F.seed = '';
+            F.seedText = '';
+            F.resultHash = '';
+            F.record = null;
+            F.lastError = '';
+            F.phase = 'idle';
+          }
+          try { fs.rmSync(path.join(this.root, D.saveDir || 'data/draw-results'), { recursive: true, force: true }); } catch (e) {}
+          try { fs.rmSync(path.join(this.root, 'data', 'draw-archive'), { recursive: true, force: true }); } catch (e) {}
+          this._save();
+          this.touch();
+          return { ok: true };
         } else if (args.action === 'saveNow') {
           // 手动补存一次当前这一轮（比如刚才落盘失败，想再试一遍）
           const r = D.round ? this.winners.filter((w) => w.round === D.round) : [];
@@ -3801,7 +3887,10 @@ class Store {
           this.winners = this.winners.filter((w) => w.round !== last);
           D.round = Math.max(0, (D.round || 0) - 1);
           D.lastResults = [];
+          D.viewRound = 0;
           D.last = this.winners.length ? this.winners[this.winners.length - 1].name : null;
+          // 存档文件不删（留着对账），把它标成已撤销，免得重启时又被当成有效结果恢复
+          this._markDrawAttemptUndone(last);
           this._save();
           this.touch();
           return { ok: true, undone: removed.map((w) => w.name).join('、'), round: last };

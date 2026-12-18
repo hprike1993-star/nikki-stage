@@ -285,12 +285,13 @@ function render(s) {
   // 落盘情况：存到哪、什么时候、成没成
   const saved = s.draw.lastSaved;
   const savedDir = (s.drawSaved && s.drawSaved.dir) || s.draw.saveDir || 'data/draw-results';
-  const savedCount = (s.drawSaved && (s.drawSaved.rounds || []).length) || 0;
+  // 撤销过的尝试还留在存档里（文件名带时间，不覆盖），计数时不算进去
+  const savedCount = (s.drawSaved && (s.drawSaved.rounds || []).filter((r) => r && r.undone !== true).length) || 0;
   $('drawSaveMeta').textContent = saved
     ? (saved.ok === false
       ? '⚠ 上一轮没存上：' + (saved.error || '磁盘写不进去') + '，点「补存一次」再试'
-      : `上一轮已存到 ${saved.file || savedDir}（${saved.at ? new Date(saved.at).toLocaleTimeString('zh-CN') : '刚刚'}）· 本地共 ${savedCount} 轮`)
-    : `每抽完一轮自动存一份到 ${savedDir}，本地已有 ${savedCount} 轮`;
+      : `上一轮已存到 ${saved.file || savedDir}（${saved.at ? new Date(saved.at).toLocaleTimeString('zh-CN') : '刚刚'}）· 本地已存 ${savedCount} 份结果`)
+    : `每抽完一轮自动存一份到 ${savedDir}（文件名用日期时间），本地已有 ${savedCount} 份`;
   $('drawSaveMeta').classList.toggle('warn', !!(saved && saved.ok === false));
 
   // 投票
@@ -1860,9 +1861,53 @@ $('drawPickClear').addEventListener('click', async () => {
   const r = await send('draw', { action: 'viewRound', round: 0 });
   if (r && r.ok) toast(r.round ? '已回到最新一轮：第 ' + r.round + ' 轮' : '还没有开奖记录');
 });
-// 记录一多就得能自己滚，别让主持人拿鼠标去找
-$('drawFeedTop').addEventListener('click', () => { const b = $('drawFeed'); b.scrollTop = 0; });
-$('drawFeedEnd').addEventListener('click', () => { const b = $('drawFeed'); b.scrollTop = b.scrollHeight; });
+// 开奖记录一多就靠框右边的滚动条上下滚着看（不再放「最早/最新」两个按钮）。
+// 清空开奖记录：点一下先展开复核条，再点「确认清空」才真清
+function drawResetAsk(on) {
+  const bar = $('drawResetConfirm');
+  if (!bar) return;
+  bar.classList.toggle('on', !!on);
+}
+$('drawReset').addEventListener('click', () => drawResetAsk(true));
+$('drawResetNo').addEventListener('click', () => drawResetAsk(false));
+$('drawResetYes').addEventListener('click', async () => {
+  drawResetAsk(false);
+  const r = await send('draw', { action: 'resetRecords' });
+  if (r && r.ok) toast('开奖记录已清空，轮次从 1 重新开始；名单和轮次编排没动');
+});
+
+// 导出公证图：悬停在按钮上 1 秒，提示文件导出到哪里、叫什么名字
+(function bindFairImgTip() {
+  const btn = $('fairImg');
+  const tip = $('fairImgTip');
+  if (!btn || !tip) return;
+  const wrap = btn.closest('.tip-wrap') || btn.parentNode;
+  let timer = null;
+  function tipText() {
+    const F = (state && state.draw && state.draw.fair) || {};
+    const rec = F.record || {};
+    const round = rec.round || F.round;
+    const runId = rec.runId || F.runId || '';
+    const name = (round && runId)
+      ? '公证抽奖-第' + round + '轮-' + runId + '.png'
+      : '公证抽奖-第N轮-存档号.png';
+    return '导出到浏览器默认下载文件夹（一般在「下载 / Downloads」，可在浏览器设置里查看或修改）。'
+      + '文件名：' + name;
+  }
+  wrap.addEventListener('mouseenter', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { tip.textContent = tipText(); tip.classList.add('on'); }, 1000);
+  });
+  wrap.addEventListener('mouseleave', () => {
+    clearTimeout(timer);
+    tip.classList.remove('on');
+  });
+  wrap.addEventListener('focusin', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { tip.textContent = tipText(); tip.classList.add('on'); }, 1000);
+  });
+  wrap.addEventListener('focusout', () => { clearTimeout(timer); tip.classList.remove('on'); });
+})();
 
 // 中奖记录里单独摘一个人：撤整轮太重，人走了就得能单删
 $('drawFeed').addEventListener('click', async (e) => {
@@ -2943,8 +2988,9 @@ function exportFairImage() {
     out.width = W * DPR;
     out.height = H * DPR;
     out.getContext('2d').drawImage(tmp, 0, 0, W * DPR, H * DPR, 0, 0, W * DPR, H * DPR);
-    saveCanvas(out, '公证抽奖-第' + rec.round + '轮-' + rec.runId + '.png');
-    toast('已导出公证图：第 ' + rec.round + ' 轮');
+    const fairPng = '公证抽奖-第' + rec.round + '轮-' + rec.runId + '.png';
+    saveCanvas(out, fairPng);
+    toast('已导出公证图：' + fairPng + '（在浏览器默认下载文件夹）');
   });
 }
 

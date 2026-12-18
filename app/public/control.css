@@ -214,6 +214,27 @@ main {
 .hint.warn { color: var(--warn); }
 .card-h .hint.err { color: var(--bad); }
 
+/* 导出按钮的悬停说明：鼠标停满 1 秒才冒出来，移开就收 */
+.tip-wrap { position: relative; display: inline-flex; }
+.tip-pop {
+  position: absolute; left: 50%; top: calc(100% + 10px);
+  transform: translateX(-50%) translateY(-4px);
+  width: max-content; max-width: 360px;
+  padding: 10px 12px;
+  background: var(--night-0);
+  border: 1px solid var(--gold-dim);
+  border-radius: 4px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+  color: var(--ink-2); font-size: 12px; line-height: 1.65; letter-spacing: 0; text-align: left;
+  white-space: normal; font-weight: 400;
+  opacity: 0; visibility: hidden; pointer-events: none; z-index: 70;
+  transition: opacity 140ms ease, transform 140ms ease, visibility 0s linear 140ms;
+}
+.tip-pop.on {
+  opacity: 1; visibility: visible; transform: translateX(-50%);
+  transition: opacity 140ms ease, transform 140ms ease, visibility 0s linear 0s;
+}
+
 /* ---------- 按钮 ---------- */
 button {
   background: transparent;
@@ -369,22 +390,25 @@ input[type="range"] {
 }
 
 /* ---------- 开奖记录 ----------
-   轮次一多，这块必须能自己滚。原来只是 .feed.tall（max-height 420），
-   但卡片外面没有提示，人以为记录丢了——现在给一道明显的滚动条和上下两个跳转键 */
+   轮次一多，这块靠右边的滚动条上下滚着看。原来只有 340px 高，看不了几轮，
+   现在加高到 680px（一倍），滚动条常驻——不再用最早/最新按钮（那俩没反应，已去掉） */
 .feed.draw-feed {
-  max-height: 340px;
+  max-height: 680px;
   overflow-y: auto;
-  /* 滚动条常驻：内容不够长时也留着位置，卡片高度不会因为记录变多而突然跳一下 */
   scrollbar-gutter: stable;
   padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(207, 168, 105, 0.55) rgba(242, 233, 220, 0.05);
 }
-.feed.draw-feed::-webkit-scrollbar { width: 10px; }
+.feed.draw-feed::-webkit-scrollbar { width: 12px; }
 .feed.draw-feed::-webkit-scrollbar-thumb {
-  background: rgba(207, 168, 105, 0.42);
+  background: rgba(207, 168, 105, 0.48);
   border-radius: 0;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
-.feed.draw-feed::-webkit-scrollbar-thumb:hover { background: rgba(207, 168, 105, 0.68); }
-.feed.draw-feed::-webkit-scrollbar-track { background: rgba(242, 233, 220, 0.05); }
+.feed.draw-feed::-webkit-scrollbar-thumb:hover { background: rgba(207, 168, 105, 0.78); background-clip: padding-box; }
+.feed.draw-feed::-webkit-scrollbar-track { background: rgba(242, 233, 220, 0.06); }
 /* 正在大屏上放的那一轮：整行点亮，跟别轮分开 */
 .feed .item em.now {
   font-style: normal;
