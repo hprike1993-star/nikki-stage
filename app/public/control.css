@@ -390,25 +390,27 @@ input[type="range"] {
 }
 
 /* ---------- 开奖记录 ----------
-   轮次一多，这块靠右边的滚动条上下滚着看。原来只有 340px 高，看不了几轮，
-   现在加高到 680px（一倍），滚动条常驻——不再用最早/最新按钮（那俩没反应，已去掉） */
+   轮次一多，这块靠右边的滚动条上下滚着看。框高固定 680px（原来是 340px，加一倍），
+   即使记录少也固定这个高度；overflow-y:scroll 让右边的滚动条一直都在，不用等内容超出才出现。
+   注意别写 scrollbar-width / scrollbar-color：Chrome 一旦看到标准属性就会忽略 ::-webkit-scrollbar
+   那套自定义样式，结果只剩一条几乎看不见的细条 */
 .feed.draw-feed {
+  height: 680px;
   max-height: 680px;
-  overflow-y: auto;
+  overflow-y: scroll;
   scrollbar-gutter: stable;
   padding-right: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(207, 168, 105, 0.55) rgba(242, 233, 220, 0.05);
 }
-.feed.draw-feed::-webkit-scrollbar { width: 12px; }
+.feed.draw-feed::-webkit-scrollbar { width: 14px; background: rgba(242, 233, 220, 0.05); }
 .feed.draw-feed::-webkit-scrollbar-thumb {
-  background: rgba(207, 168, 105, 0.48);
+  background: rgba(207, 168, 105, 0.62);
   border-radius: 0;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
-.feed.draw-feed::-webkit-scrollbar-thumb:hover { background: rgba(207, 168, 105, 0.78); background-clip: padding-box; }
+.feed.draw-feed::-webkit-scrollbar-thumb:hover { background: rgba(207, 168, 105, 0.9); background-clip: padding-box; }
 .feed.draw-feed::-webkit-scrollbar-track { background: rgba(242, 233, 220, 0.06); }
+.feed.draw-feed::-webkit-scrollbar-button { display: none; }
 /* 正在大屏上放的那一轮：整行点亮，跟别轮分开 */
 .feed .item em.now {
   font-style: normal;

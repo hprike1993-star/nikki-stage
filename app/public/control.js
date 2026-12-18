@@ -2918,7 +2918,15 @@ function exportFairImage() {
     const cols = 4;
     const colW = CW / cols;
     const rowH = 26;
-    const rows = rec.roster.rows;
+    // 存档里只留了名单原文（「序号|昵称|座号」逐行），没单独存 rows 数组。
+    // 以前这里直接读 rec.roster.rows —— undefined，for 循环一碰就抛 TypeError，
+    // 整个导出静默失败，看起来就是按钮没反应。现在从原文把每一行拆回来
+    const rows = Array.isArray(rec.roster.rows) && rec.roster.rows.length
+      ? rec.roster.rows
+      : String(rec.roster.text || '').split(/\r?\n/).filter(Boolean).map((line) => {
+        const p = line.split('|');
+        return { i: p[0] || '', name: p[1] || '', seat: p.slice(2).join('|') || '' };
+      });
     for (let i = 0; i < rows.length; i += cols) {
       for (let c = 0; c < cols; c++) {
         const it = rows[i + c];
@@ -2991,6 +2999,9 @@ function exportFairImage() {
     const fairPng = '公证抽奖-第' + rec.round + '轮-' + rec.runId + '.png';
     saveCanvas(out, fairPng);
     toast('已导出公证图：' + fairPng + '（在浏览器默认下载文件夹）');
+  }).catch((e) => {
+    // 以前这里没有 catch，导出中途出错就是一个没人看见的 rejected promise，界面毫无反应
+    toast('导出公证图失败：' + ((e && e.message) || e), true);
   });
 }
 
